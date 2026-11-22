@@ -1,0 +1,180 @@
+// QQ Open Platform event formats, documented at Tencent bot-docs 645787a.
+export interface QqBotConfig {
+  readonly instance: string;
+  readonly appId: string;
+  readonly appSecret: string;
+  readonly sandbox?: boolean;
+  readonly groupAndPrivate?: boolean;
+  readonly guild?: "public" | "private" | "off";
+  readonly guildDirect?: boolean;
+}
+
+export type QqBotConversation =
+  | { readonly kind: "private"; readonly transportKind: "c2c"; readonly id: string }
+  | { readonly kind: "group"; readonly transportKind: "group"; readonly id: string }
+  | { readonly kind: "channel"; readonly transportKind: "guild"; readonly id: string; readonly parentId: string }
+  | { readonly kind: "private"; readonly transportKind: "dm"; readonly id: string; readonly parentId?: string };
+
+export interface QqBotScope {
+  readonly adapter: "qqbot";
+  readonly instance: string;
+  readonly platform: "qq";
+  readonly account: string;
+}
+export type QqBotMedia = "image" | "audio" | "video" | "file";
+type TextPart = { readonly type: "text"; readonly text: string };
+type Mention = { readonly type: "mention"; readonly id: string };
+export type QqBotIncomingPart = TextPart | Mention |
+  { readonly type: QqBotMedia; readonly id: string; readonly name?: string };
+export type QqBotOutgoingPart = TextPart | Mention |
+  { readonly type: QqBotMedia; readonly bytes: Uint8Array; readonly name: string };
+export interface QqBotMessage {
+  readonly scope: QqBotScope;
+  readonly conversation: QqBotConversation;
+  readonly actor: string;
+  readonly messageId: string;
+  readonly parts: readonly QqBotIncomingPart[];
+  readonly providerTimestamp: string;
+  readonly replyTo?: string;
+}
+export interface QqBotRoute {
+  readonly scope: { readonly adapter: string; readonly instance: string; readonly platform?: string; readonly account: string };
+  readonly conversation: { readonly kind: string; readonly transportKind?: string; readonly id: string; readonly parentId?: string };
+  readonly replyTo?: string;
+}
+export type QqBotReceipt = { readonly status: "accepted"; readonly messageId: string; readonly timestamp?: string | number } |
+  { readonly status: "rejected" | "unsupported" | "unknown" };
+
+const identifier = /^[a-z][a-z0-9-]{0,47}$/u;
+export const opaqueId = (value: unknown): string | undefined =>
+  typeof value === "string" && value.length > 0 && value.length <= 512 &&
+  value !== "." && value !== ".." && value.trim() === value && !/[\p{Cc}\p{Cf}]/u.test(value) ? value : undefined;
+export const object = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined;
+
+export function qqBotIntents(config: Pick<QqBotConfig, "groupAndPrivate" | "guild" | "guildDirect">): number {
+  return (config.groupAndPrivate !== false ? 1 << 25 : 0) |
+    (config.guild === "public" ? 1 << 30 : config.guild === "private" ? 1 << 9 : 0) |
+    (config.guildDirect ? 1 << 12 : 0);
+}
+
+export function validateConfig(config: QqBotConfig): void {
+  if (typeof config.instance !== "string" || !identifier.test(config.instance) ||
+      typeof config.appId !== "string" || !/^\d{1,32}$/u.test(config.appId) ||
+      !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
+      [config.sandbox, config.groupAndPrivate, config.guildDirect].some(value => value !== undefined && typeof value !== "boolean") ||
+      (config.guild !== undefined && !["public", "private", "off"].includes(config.guild)) || !qqBotIntents(config)) {
+    throw new Error("QQ 官方 Bot 配置无效。");
+  }
+}
+
+export interface QqBotLegacyConfig {
+  readonly botId: string;
+  readonly appId: string;
+  readonly appSecret: string;
+  readonly transport: "ws" | "webhook";
+  readonly groupAndPrivate: boolean;
+  readonly guild: "public" | "private";
+  readonly guildDirect: true;
+}
+/** The old static token segment has no use in the installed SDK's token exchange. */
+export function decodeQqBotLegacyConfig(entry: unknown): QqBotLegacyConfig | undefined {
+  if (typeof entry !== "string") return;
+  const [botId, appId, legacyToken, appSecret, mode, domain, ...rest] = entry.trim().split(":");
+  if (!botId || !appId || !/^\d{1,32}$/u.test(botId) || !/^\d{1,32}$/u.test(appId) || !opaqueId(legacyToken) ||
+      !appSecret || !opaqueId(appSecret) || appSecret.length > 256 || rest.length) return;
+  if (mode === "2" && domain === undefined) {
+    return { botId, appId, appSecret, transport: "webhook", groupAndPrivate: true, guild: "public", guildDirect: true };
+  }
+  if ((mode === "0" || mode === "1") && (domain === "0" || domain === "1")) {
+    return { botId, appId, appSecret, transport: "ws", groupAndPrivate: mode === "1",
+      guild: domain === "1" ? "private" : "public", guildDirect: true };
+  }
+}
+
+export function messageRouteKey({ scope, conversation }: QqBotRoute): string {
+  return JSON.stringify([scope.adapter, scope.instance, scope.platform ?? null, scope.account,
+    conversation.kind, conversation.transportKind ?? null, conversation.parentId ?? null, conversation.id]);
+}
+export function pathFor(conversation: QqBotConversation): string {
+  const id = encodeURIComponent(conversation.id);
+  switch (conversation.transportKind) {
+    case "c2c": return "/v2/users/" + id + "/messages";
+    case "group": return "/v2/groups/" + id + "/messages";
+    case "guild": return "/channels/" + id + "/messages";
+    case "dm": return "/dms/" + id + "/messages";
+  }
+}
+export function replyLifetime(conversation: QqBotConversation): number {
+  return conversation.transportKind === "c2c" ? 60 * 60_000 : 5 * 60_000;
+}
+
+function inboundParts(body: Readonly<Record<string, unknown>>, kind: QqBotConversation["transportKind"]) {
+  const content = typeof body.content === "string" ? body.content.trimStart() : "";
+  const parts: QqBotIncomingPart[] = [];
+  let pos = 0;
+  for (const match of content.matchAll(/<@!?(\d{1,32})>/gu)) {
+    if (kind !== "guild" && kind !== "dm") break;
+    const id = match[1]!;
+    if (match.index > pos) parts.push({ type: "text", text: content.slice(pos, match.index) });
+    parts.push({ type: "mention", id });
+    pos = match.index + match[0].length;
+  }
+  if (content.length > pos) parts.push({ type: "text", text: content.slice(pos) });
+  if (kind === "group" && Array.isArray(body.mentions)) {
+    const seen = new Set<string>();
+    for (const mention of body.mentions) {
+      const row = object(mention);
+      const id = opaqueId(row?.member_openid ?? row?.id);
+      if (row?.scope === "all" || !id || seen.has(id)) continue;
+      seen.add(id);
+      parts.push({ type: "mention", id });
+    }
+  }
+  for (const asset of Array.isArray(body.attachments) ? body.attachments : []) {
+    const attachment = object(asset);
+    const source = opaqueId(attachment?.url);
+    const url = source && URL.parse(source.startsWith("//") ? "https:" + source : source);
+    if (!url || url.protocol !== "https:" || url.username || url.password || !opaqueId(url.href)) continue;
+    const mime = typeof attachment?.content_type === "string" ? attachment.content_type.toLowerCase() : "";
+    const category = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") || mime === "voice" ? "audio"
+      : mime.startsWith("video/") ? "video" : "file";
+    parts.push({ type: category, id: url.href, name: opaqueId(attachment?.filename) });
+  }
+  return parts;
+}
+
+export function parseQqBotMessage(type: string, payload: unknown, config: QqBotConfig): QqBotMessage | undefined {
+  const body = object(payload);
+  const author = object(body?.author);
+  if (!body || !author || author.bot === true) return;
+  const messageId = opaqueId(body.id);
+  const timestamp = opaqueId(body.timestamp);
+  if (!messageId || !timestamp || !Number.isFinite(Date.parse(timestamp))) return;
+  let conversation: QqBotConversation | undefined;
+  let actor: string | undefined;
+  if (type === "C2C_MESSAGE_CREATE" && config.groupAndPrivate !== false) {
+    actor = opaqueId(author.user_openid);
+    if (actor) conversation = { kind: "private", transportKind: "c2c", id: actor };
+  } else if ((type === "GROUP_AT_MESSAGE_CREATE" || type === "GROUP_MESSAGE_CREATE") && config.groupAndPrivate !== false) {
+    actor = opaqueId(author.member_openid);
+    const id = opaqueId(body.group_openid);
+    if (id) conversation = { kind: "group", transportKind: "group", id };
+  } else if ((type === "AT_MESSAGE_CREATE" && config.guild === "public") ||
+             (type === "MESSAGE_CREATE" && config.guild === "private")) {
+    actor = opaqueId(author.id);
+    const id = opaqueId(body.channel_id), parentId = opaqueId(body.guild_id);
+    if (id && parentId) conversation = { kind: "channel", transportKind: "guild", id, parentId };
+  } else if (type === "DIRECT_MESSAGE_CREATE" && config.guildDirect) {
+    actor = opaqueId(author.id);
+    const id = opaqueId(body.guild_id);
+    if (id) conversation = { kind: "private", transportKind: "dm", id, parentId: opaqueId(body.src_guild_id) };
+  }
+  if (!conversation || !actor) return;
+  const parts = inboundParts(body, conversation.transportKind);
+  if (!parts.length || parts.length > 128 || parts.some(part => part.type === "text" && part.text.length > 65_536)) return;
+  const scope = { adapter: "qqbot", platform: "qq", instance: config.instance, account: config.appId } as const;
+  return { scope, conversation, actor, messageId, parts, providerTimestamp: timestamp,
+    replyTo: (conversation.transportKind === "guild" || conversation.transportKind === "dm")
+      ? opaqueId(object(body.message_reference)?.message_id) : undefined };
+}
