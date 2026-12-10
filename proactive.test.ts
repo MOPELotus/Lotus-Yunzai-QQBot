@@ -148,3 +148,49 @@ test("durable guild member proof retains the signed source guild and preserves a
     expect(paths).toEqual(["/guilds/guild/members/actor","/guilds/guild/members/actor"]);
   }finally{c.abort();await running;}
 });
+
+test("signed target state reader revalidates realm and exact GET whitelist after restart without an invented trigger",async()=>{
+ const source=await fixture("guild");const target=source.gateway.createProactiveTarget(source.route)!;await source.close();
+ const calls:string[]=[],request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+  const path=new URL(String(input)).pathname;if(path.includes("getAppAccessToken"))return Response.json({access_token:"synthetic",expires_in:7200});calls.push(path);expect(init?.method).toBe("GET");
+  return Response.json(path==="/users/@me"?{id:"bot",bot:true}:path.endsWith("/permissions")?{channel_id:"channel",user_id:"actor",permissions:"5"}:path.endsWith("/members/actor")?{user:{id:"actor"},roles:["1"]}:{id:"channel",guild_id:"guild",name:"actual"});
+ })as typeof fetch;
+ const gateway=createQqBotGateway({...source.config,scopeOperations:["guild.self","guild.channel-info","guild.member","guild.channel-permissions"]},{request}),stop=new AbortController(),run=gateway.start(async()=>{},stop.signal);
+ try{
+  for(const operation of [{type:"guild.self"},{type:"guild.channel-info"},{type:"guild.member",memberId:"actor"},{type:"guild.channel-permissions",memberId:"actor"}]as const)
+   expect((await gateway.readTargetScope(JSON.parse(JSON.stringify(target)),operation,stop.signal)).status).toBe("ok");
+  expect(calls).toEqual(["/users/@me","/channels/channel","/guilds/guild/members/actor","/channels/channel/members/actor/permissions"]);
+  const before=calls.length;
+  expect((await gateway.readTargetScope(target,{type:"guild.remove-member",memberId:"actor"}as never,stop.signal)).status).toBe("unsupported");
+  expect((await gateway.readTargetScope({...target,conversation:{...target.conversation,id:"other"}},{type:"guild.self"},stop.signal)).status).toBe("rejected");
+  expect((await gateway.readTargetScope(target,{type:"group.bot-state"},stop.signal)).status).not.toBe("ok");
+  const cancelled=new AbortController();cancelled.abort();expect((await gateway.readTargetScope(target,{type:"guild.self"},cancelled.signal)).status).toBe("rejected");expect(calls).toHaveLength(before);
+ }finally{stop.abort();await run;}
+});
+test("signed group target exposes Bot state and member reads but no private policy source or mutation",async()=>{
+ const source=await fixture("group"),target=source.gateway.createProactiveTarget(source.route)!;await source.close();let calls=0;
+ const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+  const path=new URL(String(input)).pathname;if(path.includes("getAppAccessToken"))return Response.json({access_token:"synthetic",expires_in:7200});calls++;expect(init?.method).toBe("GET");return Response.json(path.endsWith("/bot_state")?{member_openid:"bot",member_role:"admin",allow_proactive_msg:false}:{member_openid:"actor",member_role:"member"});
+ })as typeof fetch;
+ const gateway=createQqBotGateway({...source.config,scopeOperations:["group.bot-state","group.member","group.mute-status","group.join-requests","group.remove-members"]},{request}),stop=new AbortController(),run=gateway.start(async()=>{},stop.signal);
+ try{
+  expect((await gateway.readTargetScope(target,{type:"group.bot-state"},stop.signal)).status).toBe("ok");expect((await gateway.readTargetScope(target,{type:"group.member",memberId:"actor"},stop.signal)).status).toBe("ok");
+  for(const op of [{type:"group.mute-status"},{type:"group.join-requests"},{type:"group.remove-members",members:["actor"]}])
+   expect((await gateway.readTargetScope(target,op as never,stop.signal)).status).toBe("unsupported");expect(calls).toBe(2);
+ }finally{stop.abort();await run;}
+});
+
+test("member directory from a signed target retains partial completeness and never fabricates an observed route",async()=>{
+ const source=await fixture("group"),target=source.gateway.createProactiveTarget(source.route)!;await source.close();let calls=0;
+ const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+  const url=new URL(String(input));if(url.pathname.includes("getAppAccessToken"))return Response.json({access_token:"synthetic",expires_in:7200});expect(init?.method).toBe("GET");calls++;
+  return url.searchParams.has("cursor")?Response.json({code:11253},{status:403}):Response.json({members:[{member_openid:"actor",member_role:"member",username:"name",union_openid:"private"}],next_cursor:"second"});
+ })as typeof fetch;
+ const g=createQqBotGateway({...source.config,members:true},{request}),stop=new AbortController(),run=g.start(async()=>{},stop.signal);
+ try{
+  const result=await g.listMembersFromTarget(JSON.parse(JSON.stringify(target)),stop.signal);expect(result.status).toBe("partial");expect(result.members).toEqual([{id:"actor",name:"name",role:"member"}]);expect(result.scope).toEqual(target.scope);expect(result.conversation).toEqual(target.conversation);expect(result.failure?.reason).toBe("permission");expect(calls).toBe(2);
+  expect((await g.listMembersFromTarget({...target,token:"x".repeat(43)},stop.signal)).status).toBe("rejected");expect(calls).toBe(2);
+ }finally{stop.abort();await run;}
+ const off=createQqBotGateway(source.config,{request}),end=new AbortController(),started=off.start(async()=>{},end.signal);
+ try{expect((await off.listMembersFromTarget(target,end.signal)).status).toBe("unsupported");expect(calls).toBe(2);}finally{end.abort();await started;}
+});

@@ -8,7 +8,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { makeReply, QqBotApi, mediaByteLimit } from "./api.ts";
 import { runQqBotGateway, type QqBotSocketFactory } from "./gateway.ts";
 import { opaqueId, object, messageRouteKey, parseQqBotMessage, qqBotIntents, replyLifetime, replyLimit, validateConfig,
-  type QqBotConfig, type QqBotReadMessageResult, type QqBotReadActorProfileResult, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
+  type QqBotConfig, type QqBotReadMessageResult, type QqBotReadActorProfileResult, type QqBotTargetReadOperation, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
 
 import { createQqBotWebhook } from "./webhook.ts";
 
@@ -323,6 +323,29 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if(blockedDestination(conversation))return;
       const proof = proactiveKey({scope,conversation}); if (!proof) return;
       return Object.freeze({scope,conversation,token:signTarget(proof)});
+    },
+    async listMembersFromTarget(target:QqBotProactiveTarget,signal:AbortSignal):Promise<QqBotMemberListResult>{
+      const empty=(status:"rejected"|"unsupported"):QqBotMemberListResult=>({status,members:[],pages:0});
+      if(!account.members)return empty("unsupported");
+      if(!lifecycle||lifecycle.aborted||signal.aborted||!online)return empty("rejected");
+      const bound=verifiedProactiveTarget(target);if(!bound||blockedDestination(bound.conversation))return empty("rejected");
+      const {scope,conversation}=bound;if(!account.proactive?.includes(conversation.transportKind))return empty("unsupported");
+      const membership=conversation.transportKind==="group"?{kind:"group" as const,id:conversation.id}:
+        (conversation.transportKind==="guild"||conversation.transportKind==="dm")&&conversation.parentId?{kind:"guild" as const,id:conversation.parentId}:undefined;
+      if(!membership)return empty("unsupported");
+      return {...await api.members(membership,AbortSignal.any([lifecycle,signal])),scope,conversation};
+    },
+    async readTargetScope(target:QqBotProactiveTarget,operation:QqBotTargetReadOperation,signal:AbortSignal):Promise<QqBotScopeOperationResult>{
+      const reject=():QqBotScopeOperationResult=>({status:"rejected",failure:{stage:"authorization",reason:"scope"}});
+      if(!lifecycle||lifecycle.aborted||signal.aborted||!online)return reject();
+      const bound=verifiedProactiveTarget(target);if(!bound||blockedDestination(bound.conversation))return reject();
+      if(!account.proactive?.includes(bound.conversation.transportKind))return {status:"unsupported"};
+      const input=object(operation),type=input?.type;
+      const allowed=["group.bot-state","group.member","guild.self","guild.channel-info","guild.member","guild.channel-permissions"];
+      if(typeof type!=="string"||!allowed.includes(type)||!account.scopeOperations?.some(name=>name===type))return {status:"unsupported"};
+      const c=bound.conversation;
+      if(type.startsWith("group.")&&c.transportKind!=="group"||type.startsWith("guild.")&&!["guild","dm"].includes(c.transportKind))return reject();
+      return api.scopeOperation(c,structuredClone(operation),AbortSignal.any([lifecycle,signal]));
     },
     /** Revalidate a durable task actor from an existing signed target; this capability never accepts writes. */
     async readMemberFromTarget(target: QqBotProactiveTarget, memberId: string, signal: AbortSignal): Promise<QqBotScopeOperationResult> {

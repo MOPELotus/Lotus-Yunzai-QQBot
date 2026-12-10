@@ -296,3 +296,7 @@ export function parseQqBotActorProfile(input:unknown):QqBotActorProfile|undefine
  const username=typeof author.username === "string" && author.username.length<=256 && !/\p{Cc}/u.test(author.username) ? author.username : undefined;
  return avatar!==undefined||username!==undefined||typeof author.bot==="boolean" ? {avatar,username,...(typeof author.bot==="boolean"&&{bot:author.bot})} : undefined;
 }
+
+/** Read-only state from a previously consented signed target; this never accepts a management mutation. */
+export type QqBotTargetReadOperation={readonly type:"group.bot-state"}|{readonly type:"group.member";readonly memberId:string}|
+ {readonly type:"guild.self"}|{readonly type:"guild.channel-info"}|{readonly type:"guild.member"|"guild.channel-permissions";readonly memberId:string};
