@@ -229,3 +229,29 @@ test("fatal gateway rejection terminates instead of reconnecting indefinitely", 
     expect(socket.readyState).toBe(WebSocket.CLOSED);
   } finally { controller.abort(); await outcome; }
 });
+
+test("WebSocket interaction retains the actual outer event ID separately from acknowledgement ID",async()=>{
+  const socket=new Socket();const posts:Record<string,unknown>[]=[];const acknowledgements:string[]=[];let received:QqBotMessage|undefined;let connected=false;
+  const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+    const url=new URL(String(input));
+    if(url.pathname.includes("getAppAccessToken"))return json({access_token:"synthetic-access",expires_in:7200});
+    if(url.pathname==="/gateway"){connected=true;return json({url:socket.url});}
+    if(init?.method==="PUT"){acknowledgements.push(url.pathname);return new Response(null,{status:204});}
+    posts.push(JSON.parse(String(init?.body)));return json({id:"actual-reply"});
+  }) as typeof fetch;
+  const c=new AbortController();const gateway=createQqBotGateway({...config,interactions:true},{request,connectWebSocket:()=>socket as unknown as WebSocket,
+    onInteraction:async(event,_signal,reply)=>{expect(event.eventId).toBe("ws-inner-interaction");expect(event.replyEventId).toBe("ws-outer-event");
+      expect((await reply([{type:"text",text:"trusted action"}])).status).toBe("accepted");return 0 as const;}});
+  const running=gateway.start(async message=>{received=message;},c.signal);
+  try{
+    await until(()=>connected);await Bun.sleep(1);socket.frame({op:10,d:{heartbeat_interval:1000}});
+    socket.frame({op:0,t:"READY",s:1,d:{session_id:"interaction-session"}});
+    socket.frame({op:0,t:"GROUP_AT_MESSAGE_CREATE",s:2,d:{id:"ws-message",timestamp:new Date().toISOString(),group_openid:"group",author:{member_openid:"actor"},content:"menu"}});
+    await until(()=>!!received);
+    expect((await gateway.send({...received!,replyTo:received!.messageId},[{type:"markdown",content:"Menu"},{type:"keyboard",rows:[{buttons:[{id:"help",label:"Help",action:{type:"callback",data:"trusted:help"}}]}]}],c.signal)).status).toBe("accepted");
+    socket.frame({op:0,t:"INTERACTION_CREATE",s:3,id:"ws-outer-event",d:{id:"ws-inner-interaction",type:11,chat_type:1,group_openid:"group",group_member_openid:"actor",data:{resolved:{button_id:"help",button_data:"trusted:help"}}}});
+    await until(()=>acknowledgements.length===1);
+    expect(posts[1]).toMatchObject({event_id:"ws-outer-event",msg_seq:1,content:"trusted action"});expect(posts[1]).not.toHaveProperty("msg_id");
+    expect(acknowledgements).toEqual(["/interactions/ws-inner-interaction"]);
+  }finally{c.abort();await running;}
+});

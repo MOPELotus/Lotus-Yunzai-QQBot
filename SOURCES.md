@@ -29,3 +29,7 @@
 当前限制为单聊 60 分钟/四次，群聊 60 分钟/默认五次，频道被动回复五分钟，四场景撤回两分钟。群聊另有条件满足时五十次的能力，本实现未据未验证身份条件自动放宽。当前官网还列出主动消息与单聊互动召回合同，具体权限须由账号实际响应确认；不再使用旧文档中的关闭公告断言所有场景都无法主动发送。
 
 显式主动投递按上述当前官网合同实现，省略 `msg_id` / `event_id`，不依赖 SDK 任意 JSON 透传来推定能力。场景默认关闭，目标仅由有效已观察会话的显式订阅流程登记，以本地 HMAC 绑定范围并由宿主持久保存；这属于本项目的授权机制，不是官方新增授权接口。平台权限、频率和拒收仍按官方响应处理，未做真实账号验收。
+
+- [互动事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/interaction_create.html)，页面更新 2026-11-27，2026-12-10 抓取 HTML SHA256 `e64335d3a842f900db6fcc7072627d7888e1d5e3d8c3b58c407bd47e1a981ba9`。
+- [互动事件响应](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/interactions_interaction_id.put.html)，页面更新 2026-08-12，2026-12-10 抓取 HTML SHA256 `31347010dc554db82c6c3094fee613144a04fdb6616230d985f1914f4b318bbc`。应答使用无前缀的 `d.id`，同一 ID 只应答一次。
+- 上述页面路径来自实际引用的 [官网应用资源 v1.54.0](https://qq-ai.cdn-go.cn/web/bot-docs/-/v1.54.0/assets/js/app.efc4e180.js)，资源 SHA256 `ee8218517aa025b8dc512701d397b37e9f48dceb638fadb0a999ed9fe564ba84`。当前官方 SDK 固定 SHA `a5a8d1aa05fd26c9f05ce8cb4109a80e016ef39a` 的 `QQBot.ts` 与 `protocol/gateway/event-dispatcher.ts` 明确规定被动回复优先使用外层事件 ID，缺少时按 `INTERACTION_CREATE:{d.id}` 规则得到；本实现保留应答 ID 与回复事件 ID 的区别，并同时验证 WebSocket / Webhook 路径。

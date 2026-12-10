@@ -56,6 +56,7 @@ export interface QqBotInteraction {
   readonly conversation: QqBotConversation;
   readonly actor: string;
   readonly eventId: string;
+  readonly replyEventId?: string;
   readonly buttonId: string;
   readonly data: string;
   readonly messageId?: string;

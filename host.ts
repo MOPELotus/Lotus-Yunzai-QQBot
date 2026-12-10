@@ -12,10 +12,12 @@ interface ObservedMessage {
   sequence: number;
 }
 
+export type QqBotInteractionReply = (parts: readonly QqBotOutgoingPart[]) => Promise<QqBotReceipt>;
+
 export interface QqBotDependencies {
   readonly request?: typeof fetch;
   readonly connectWebSocket?: QqBotSocketFactory;
-  readonly onInteraction?: (event: QqBotInteraction, signal: AbortSignal) => Promise<0 | 1 | 2 | 3 | 4 | 5> | 0 | 1 | 2 | 3 | 4 | 5;
+  readonly onInteraction?: (event: QqBotInteraction, signal: AbortSignal, reply: QqBotInteractionReply) => Promise<0 | 1 | 2 | 3 | 4 | 5> | 0 | 1 | 2 | 3 | 4 | 5;
   readonly onReceiveError?: (error: unknown) => void;
 }
 
@@ -33,12 +35,12 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
   let online = false;
   let receiver: ((message: QqBotMessage) => Promise<void>) | undefined;
   const key = (route: QqBotRoute, messageId: string) => JSON.stringify([messageRouteKey(route), messageId]);
-  function dispatch(type: string, body: unknown) {
+  function dispatch(type: string, body: unknown, outerEventId?: string) {
     const active = lifecycle;
     const receive = receiver;
     if (!active || active.aborted || !receive) return;
     if (type === "INTERACTION_CREATE" && account.interactions === true) {
-      void dispatchInteraction(body, active).catch(() => undefined); return;
+      void dispatchInteraction(body, active, outerEventId).catch(() => undefined); return;
     }
     const message = parseQqBotMessage(type, body, account);
     if (!message) return;
@@ -53,13 +55,19 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if (!active.aborted) await receive(message);
     }).catch(error => { dependencies.onReceiveError?.(error); });
   }
-  async function dispatchInteraction(input: unknown, signal: AbortSignal) {
+  async function dispatchInteraction(input: unknown, signal: AbortSignal, outerEventId?: string) {
     const body = object(input), data = object(body?.data), resolved = object(data?.resolved);
-    const eventId = opaqueId(body?.id), buttonId = opaqueId(resolved?.button_id);
-    const value = typeof resolved?.button_data === "string" && resolved.button_data.length <= 2048 ? resolved.button_data : undefined;
-    if (!eventId || !buttonId || value === undefined || (body?.type !== 11 && data?.type !== 11)) return;
-    if (interactions.has(eventId)) { await api.acknowledgeInteraction(eventId, 3, signal); return; }
+    const eventId = opaqueId(body?.id);
+    if (!eventId || eventId.startsWith("INTERACTION_CREATE:") || body?.application_id !== undefined && body.application_id !== account.appId) return;
+    const type = body?.type ?? data?.type;
+    if (type !== 11 && type !== 12) return;
+    // Current official acknowledgement contract permits exactly one reply for each d.id.
+    if (interactions.has(eventId)) return;
     interactions.add(eventId); if (interactions.size > 2048) interactions.delete(interactions.values().next().value!);
+    if (type === 12) { await api.acknowledgeInteraction(eventId,4,signal); return; }
+    const suppliedButtonId = opaqueId(resolved?.button_id);
+    const value = typeof resolved?.button_data === "string" && resolved.button_data.length <= 2048 ? resolved.button_data : undefined;
+    if (value === undefined) { await api.acknowledgeInteraction(eventId,4,signal); return; }
     const actor = opaqueId(body?.group_member_openid ?? body?.user_openid ?? resolved?.user_id);
     let conversation: QqBotConversation | undefined;
     if ((body?.scene === "group" || body?.chat_type === 1) && account.groupAndPrivate !== false) {
@@ -73,26 +81,41 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     }
     const scope = {adapter:"qqbot",platform:"qq",instance:account.instance,account:account.appId} as const;
     const route = conversation && {scope,conversation};
-    const known = route && callbacks.get(interactionKey(route, buttonId, value));
+    const matching = route && !suppliedButtonId ? [...callbacks.values()].filter(candidate => candidate.expires > Date.now() &&
+      messageRouteKey(candidate.route) === messageRouteKey(route) && candidate.button.action.data === value) : [];
+    const known = route && (suppliedButtonId ? callbacks.get(interactionKey(route, suppliedButtonId, value)) : matching?.length === 1 ? matching[0] : undefined);
+    const buttonId = suppliedButtonId ?? known?.button.id;
+    const replyEventId = route && ["c2c","group"].includes(route.conversation.transportKind) ?
+      opaqueId(outerEventId) ?? opaqueId("INTERACTION_CREATE:" + eventId) : undefined;
     const permission = known?.button.action.permission ?? {type:"all" as const};
     let code: 0 | 1 | 2 | 3 | 4 | 5 = 4;
-    if (actor && route && known && known.expires > Date.now() && dependencies.onInteraction &&
+    if (actor && route && known && buttonId && known.expires > Date.now() && dependencies.onInteraction &&
         !(permission.type === "users" && !permission.ids?.includes(actor))) {
       const timeout = new AbortController();
       const active = AbortSignal.any([signal, timeout.signal]);
       const timer = setTimeout(() => timeout.abort(), 2_000);
       let onAbort: (() => void) | undefined;
+      let replySequence = 0;
+      const reply: QqBotInteractionReply = async parts => {
+        if (active.aborted || !lifecycle || lifecycle.aborted || known.expires <= Date.now()) return {status:"rejected"};
+        if (!replyEventId) return {status:"unsupported"};
+        if (replySequence >= replyLimit(route.conversation)) return {status:"rejected"};
+        const content = makeReply(route.conversation,parts,account.allowedButtonSchemes); if (!content) return {status:"unsupported"};
+        const receipt = await api.replyEvent(route.conversation,replyEventId,++replySequence,content,active);
+        rememberReceipt(route,parts,receipt,active,route.conversation);
+        return receipt;
+      };
       try {
         const expired = new Promise<1>(resolve => {
           onAbort = () => resolve(1);
           active.addEventListener("abort", onAbort, {once:true});
           if (active.aborted) resolve(1);
         });
-        const reply = await Promise.race([expired, dependencies.onInteraction({scope,conversation:route.conversation,actor,eventId,buttonId,data:value,
-          messageId:known.messageId,permission}, active)]);
-        code = [0,1,2,3,4,5].includes(reply) ? reply : 1;
+        const outcome = await Promise.race([expired, dependencies.onInteraction({scope,conversation:route.conversation,actor,eventId,buttonId,data:value,
+          messageId:known.messageId,permission,replyEventId}, active, reply)]);
+        code = [0,1,2,3,4,5].includes(outcome) ? outcome : 1;
       } catch { code = 1; }
-      finally { clearTimeout(timer); if (onAbort) active.removeEventListener("abort", onAbort); }
+      finally { clearTimeout(timer); if (onAbort) active.removeEventListener("abort", onAbort); timeout.abort(); }
     }
     if (!signal.aborted) await api.acknowledgeInteraction(eventId, code, signal);
   }

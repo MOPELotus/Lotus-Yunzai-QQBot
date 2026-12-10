@@ -1,6 +1,6 @@
 // Tencent event-emit.html and sign.html: Ed25519(timestamp + raw body).
 import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
-import { object } from "./protocol.ts";
+import { object, opaqueId } from "./protocol.ts";
 
 export function webhookKeys(secret: string) {
   const bytes = Buffer.from(secret);
@@ -13,7 +13,7 @@ export function webhookKeys(secret: string) {
 }
 
 export function createQqBotWebhook(appId: string, secret: string,
-  dispatch: (type: string, payload: unknown) => void, clock = Date.now) {
+  dispatch: (type: string, payload: unknown, outerEventId?: string) => void, clock = Date.now) {
   const keys = webhookKeys(secret);
   return async (request: Request): Promise<Response> => {
     if (request.method !== "POST") return new Response(null, { status: 405 });
@@ -50,7 +50,7 @@ export function createQqBotWebhook(appId: string, secret: string,
         !verify(null, Buffer.concat([Buffer.from(timestamp), raw]), keys.publicKey, Buffer.from(signature, "hex"))) {
       return new Response(null, { status: 401 });
     }
-    if (frame.op === 0 && typeof frame.t === "string") dispatch(frame.t, frame.d);
+    if (frame.op === 0 && typeof frame.t === "string") dispatch(frame.t, frame.d, opaqueId(frame.id));
     return Response.json({ op: 12 });
   };
 }

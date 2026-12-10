@@ -231,13 +231,19 @@ export class QqBotApi {
     return this.#message(conversation, undefined, undefined, content, signal, true);
   }
 
+  async replyEvent(conversation: QqBotConversation, eventId: string, sequence: number, content: ReplyContent,
+    signal: AbortSignal): Promise<QqBotReceipt> {
+    if (!["c2c", "group"].includes(conversation.transportKind) || !opaqueId(eventId)) return {status:"unsupported"};
+    return this.#message(conversation, undefined, sequence, content, signal, false, eventId);
+  }
+
   async reply(conversation: QqBotConversation, trigger: string, sequence: number, content: ReplyContent,
     signal: AbortSignal): Promise<QqBotReceipt> {
     return this.#message(conversation, trigger, sequence, content, signal, false);
   }
 
   async #message(conversation: QqBotConversation, trigger: string | undefined, sequence: number | undefined, content: ReplyContent,
-    signal: AbortSignal, diagnose: boolean): Promise<QqBotProactiveReceipt> {
+    signal: AbortSignal, diagnose: boolean, eventId?: string): Promise<QqBotProactiveReceipt> {
     const path = pathFor(conversation);
     const v2 = conversation.transportKind === "c2c" || conversation.transportKind === "group";
     const media = content.media ?? (content.image ? { ...content.image, kind: "image" as const, name: "image." + (content.image.mime === "image/png" ? "png" : "jpg") } : undefined);
@@ -263,9 +269,9 @@ export class QqBotApi {
             return { status: uploaded.status >= 500 || uploaded.status === 408 ? "unknown" : "rejected",
               ...(diagnose && { failure: failure(uploaded.status, uploaded.body) }) };
           }
-          body = { content: content.text || " ", msg_type: 7, media: { file_info: file }, ...(trigger !== undefined && {msg_id: trigger, msg_seq: sequence}) };
+          body = { content: content.text || " ", msg_type: 7, media: { file_info: file }, ...(trigger !== undefined ? {msg_id: trigger, msg_seq: sequence} : eventId !== undefined ? {event_id: eventId, msg_seq: sequence} : {}) };
         } else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }), msg_type: 2 } : { content: content.text, msg_type: 0 }),
-          ...(trigger !== undefined && {msg_id: trigger, msg_seq: sequence}) };
+          ...(trigger !== undefined ? {msg_id: trigger, msg_seq: sequence} : eventId !== undefined ? {event_id: eventId, msg_seq: sequence} : {}) };
       } else if (media?.kind === "image") {
         body = new FormData(); if (trigger !== undefined) body.set("msg_id", trigger);
         if (content.text) body.set("content", content.text);

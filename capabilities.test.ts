@@ -159,8 +159,8 @@ test("known callback buttons expose opaque actor context once and acknowledge in
     await deliver("INTERACTION_CREATE",{...interaction,id:"event-2",group_member_openid:"wrong-actor"});
     await deliver("INTERACTION_CREATE",{...interaction,id:"event-3",group_openid:"wrong-group"});
     await deliver("INTERACTION_CREATE",{...interaction,id:"event-4",data:{resolved:{button_id:"next",button_data:"#登录 stolen"}}});
-    for(let i=0;i<50&&acknowledgements.length<5;i++)await Bun.sleep(1);
-    expect(handled).toHaveLength(1);expect(acknowledgements).toEqual([{code:0},{code:3},{code:4},{code:4},{code:4}]);
+    for(let i=0;i<50&&acknowledgements.length<4;i++)await Bun.sleep(1);
+    expect(handled).toHaveLength(1);expect(acknowledgements).toEqual([{code:0},{code:4},{code:4},{code:4}]);
   }finally{c.abort();await running;}
 });
 

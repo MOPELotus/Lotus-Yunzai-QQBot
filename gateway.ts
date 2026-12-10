@@ -1,4 +1,4 @@
-// WebSocket lifecycle follows the Tencent gateway contract and pinned Node SDK 429a0f1.
+// WebSocket lifecycle follows the Tencent gateway contract and pinned Node SDK a5a8d1a.
 import { QqBotApi, QqBotApiError } from "./api.ts";
 import { object, opaqueId } from "./protocol.ts";
 
@@ -29,7 +29,7 @@ interface GatewayExit {
   readonly invalid?: boolean;
 }
 interface GatewayCallbacks {
-  readonly dispatch: (type: string, payload: unknown) => void;
+  readonly dispatch: (type: string, payload: unknown, outerEventId?: string) => void;
   readonly online: (ready: boolean) => void;
 }
 
@@ -105,7 +105,7 @@ function runSocket(url: URL, token: string, intents: number, session: Session, c
             ready = true;
             clearTimeout(handshake);
             callbacks.online(true);
-          } else if (ready) callbacks.dispatch(frame.t, frame.d);
+          } else if (ready) callbacks.dispatch(frame.t, frame.d, opaqueId(frame.id));
         }
       } catch {
         // A malformed frame cannot reach the adapter or reveal session data.
