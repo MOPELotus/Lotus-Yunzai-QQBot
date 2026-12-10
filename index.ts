@@ -11,3 +11,5 @@ export {noticeGroupNames,type QqBotNoticeGroup,type QqBotNotice,type QqBotNotice
 export type {QqBotGuildMuteGrant,QqBotGuildMuteOptions} from "./guild-mute-grants.ts";
 
 export type {QqBotJoinedGuild,QqBotGuildDiscoveryResult} from "./guild-discovery.ts";
+
+export type {QqBotModerationPolicy,QqBotModerationPolicyOptions,QqBotModerationAction,QqBotModerationGrant,QqBotModerationActionOptions} from "./moderation-grants.ts";
