@@ -5,10 +5,11 @@ export interface WireMarkdown { readonly content?: string; readonly custom_templ
   readonly params?: readonly { readonly key: string; readonly values: readonly string[] }[] }
 export interface WireButton {
   readonly id: string;
+  readonly group_id?: string;
   readonly render_data: { readonly label: string; readonly visited_label: string; readonly style: number };
   readonly action: { readonly type: number; readonly data: string;
     readonly permission: { readonly type: number; readonly specify_user_ids?: readonly string[]; readonly specify_role_ids?: readonly string[] };
-    readonly enter?: boolean; readonly anchor?: 1; readonly reply?: boolean; readonly unsupport_tips: string };
+    readonly enter?: boolean; readonly anchor?: 1; readonly modal?: { readonly content: string; readonly confirm_text?: string; readonly cancel_text?: string }; readonly reply?: boolean; readonly unsupport_tips: string };
 }
 export type WireKeyboard = { readonly id: string } | { readonly content: { readonly rows: readonly { readonly buttons: readonly WireButton[] }[] } };
 const bounded = (value: unknown, limit: number) => typeof value === "string" && value.length > 0 && value.length <= limit && !value.includes("\0");
@@ -26,11 +27,16 @@ export function markdown(part: QqBotMarkdownPart): WireMarkdown | undefined {
   return JSON.stringify(result).length <= 65_536 ? result : undefined;
 }
 function button(part: QqBotButton, conversation: QqBotConversation, schemes: readonly string[]): WireButton | undefined {
-  if (!part || !opaqueId(part.id) || !bounded(part.label, 128) ||
-      (part.visitedLabel !== undefined && !bounded(part.visitedLabel, 128)) ||
-      (part.style !== undefined && part.style !== 0 && part.style !== 1) || !part.action ||
+  if (!part || !opaqueId(part.id) || !bounded(part.label, 10) ||
+      (part.visitedLabel !== undefined && !bounded(part.visitedLabel, 10)) ||
+      (part.style !== undefined && ![0,1,3,4].includes(part.style)) || !part.action ||
       !bounded(part.action.data, 2048)) return;
   const { action } = part;
+  if (part.groupId !== undefined && (!opaqueId(part.groupId) || action.type !== "callback")) return;
+  const dialog = action.confirmation;
+  if (dialog !== undefined && (!dialog || !bounded(dialog.content,40) ||
+      /(?:[a-z][a-z0-9+.-]*:(?:\/\/|\S)|www\.|(?:[a-z0-9-]+\.)+[a-z]{2,}|\d+\.\d+\.\d+\.\d+)/iu.test(dialog.content) ||
+      [dialog.confirmText,dialog.cancelText].some(value => value !== undefined && (typeof value !== "string" || value.length > 4 || /[\p{Cc}\p{Cf}]/u.test(value))))) return;
   const type = { url: 0, callback: 1, command: 2 }[action.type];
   if (type === undefined || (action.enter !== undefined && typeof action.enter !== "boolean") ||
       (action.reply !== undefined && typeof action.reply !== "boolean") ||
@@ -54,10 +60,11 @@ function button(part: QqBotButton, conversation: QqBotConversation, schemes: rea
         new Set(ids).size !== ids.length || permission.type === "roles" && conversation.transportKind !== "guild") return;
     wirePermission = permission.type === "roles" ? { type: 3, specify_role_ids: [...ids] } : { type: 0, specify_user_ids: [...ids] };
   } else return;
-  return { id: part.id, render_data: { label: part.label, visited_label: part.visitedLabel ?? part.label, style: part.style ?? 0 },
+  return { id: part.id, ...(part.groupId !== undefined && {group_id:part.groupId}), render_data: { label: part.label, visited_label: part.visitedLabel ?? part.label, style: part.style ?? 0 },
     action: { type, permission: wirePermission, data: action.data,
       ...(action.type === "command" && action.enter !== undefined && action.anchor === undefined && { enter: action.enter }),
       ...(action.anchor === 1 && { anchor: 1 as const }),
+      ...(dialog && {modal:{content:dialog.content,...(dialog.confirmText!==undefined&&{confirm_text:dialog.confirmText}),...(dialog.cancelText!==undefined&&{cancel_text:dialog.cancelText})}}),
       ...(action.type === "command" && action.reply !== undefined && { reply: action.reply }),
       unsupport_tips: part.label } };
 }

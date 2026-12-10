@@ -44,12 +44,16 @@ function mediaType(kind: ReplyMedia["kind"], bytes: Uint8Array): string | undefi
   if (kind === "image") {
     if (head.length >= 9 && head.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
     if (head.length >= 3 && head[0] === 255 && head[1] === 216 && head[2] === 255) return "image/jpeg";
+    if (head.length >= 13 && ["GIF87a","GIF89a"].includes(head.subarray(0,6).toString())) return "image/gif";
+    if (head.length >= 16 && head.subarray(0,4).toString()==="RIFF" && head.subarray(8,12).toString()==="WEBP") return "image/webp";
+    if (head.length >= 14 && head.subarray(0,2).toString()==="BM") return "image/bmp";
   } else if (kind === "video" && head.length >= 12 && head.subarray(4, 8).toString() === "ftyp") return "video/mp4";
   else if (kind === "audio") {
     if (head.toString().startsWith("#!SILK_V3") || head.subarray(1).toString().startsWith("#!SILK_V3")) return "audio/silk";
     if (head.subarray(0, 4).toString() === "RIFF" && head.subarray(8, 12).toString() === "WAVE") return "audio/wav";
     if (head.subarray(0, 3).toString() === "ID3" || head[0] === 255 && (head[1]! & 0xe0) === 0xe0) return "audio/mpeg";
     if (head.subarray(0, 4).toString() === "fLaC") return "audio/flac";
+    if (head.subarray(0, 4).toString() === "OggS") return "audio/ogg";
   }
 }
 function fileName(name: unknown) {
@@ -246,7 +250,7 @@ export class QqBotApi {
     signal: AbortSignal, diagnose: boolean, eventId?: string): Promise<QqBotProactiveReceipt> {
     const path = pathFor(conversation);
     const v2 = conversation.transportKind === "c2c" || conversation.transportKind === "group";
-    const media = content.media ?? (content.image ? { ...content.image, kind: "image" as const, name: "image." + (content.image.mime === "image/png" ? "png" : "jpg") } : undefined);
+    const media = content.media ?? (content.image ? { ...content.image, kind: "image" as const, name: "image." + ({"image/png":"png","image/jpeg":"jpg","image/gif":"gif","image/webp":"webp","image/bmp":"bmp"}[content.image.mime]??"bin") } : undefined);
     let body: WireBody;
     let stage: QqBotDeliveryFailure["stage"] = "send";
     const failure = (status: number, payload: unknown): QqBotDeliveryFailure => {

@@ -34,13 +34,15 @@ export interface QqBotButton {
   readonly id: string;
   readonly label: string;
   readonly visitedLabel?: string;
-  readonly style?: 0 | 1;
+  readonly style?: 0 | 1 | 3 | 4;
+  readonly groupId?: string;
   readonly action: {
     readonly type: "url" | "callback" | "command";
     readonly data: string;
     readonly permission?: { readonly type: "all" | "admin" | "users" | "roles"; readonly ids?: readonly string[] };
     readonly enter?: boolean;
     readonly anchor?: 1;
+    readonly confirmation?: { readonly content: string; readonly confirmText?: string; readonly cancelText?: string };
     readonly reply?: boolean;
   };
 }

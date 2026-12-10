@@ -212,3 +212,35 @@ test("custom button scheme configuration is explicit, bounded and never permits 
   for(const allowedButtonSchemes of ["qqmini-test",["javascript"],["file"],["data"],["vbscript"],["https"],["MixedCase"],["x y"],["qqmini-test","qqmini-test"],Array.from({length:17},(_,i)=>"scheme"+i)])
     expect(()=>parseQqBotConfig({...config,allowedButtonSchemes})).toThrow();
 });
+
+test("current button styles, callback grouping and confirmation modal map to official fields with bounded text",()=>{
+  const parts=(item:QqBotButton):QqBotOutgoingPart[]=>[{type:"markdown",content:"Confirm"},{type:"keyboard",rows:[{buttons:[item]}]}];
+  const grouped:QqBotButton={id:"allow",label:"Confirm",style:4,groupId:"exclusive-action",action:{type:"callback",data:"trusted:allow",
+    confirmation:{content:"Confirm this action?",confirmText:"OK",cancelText:"No"}}};
+  expect(makeReply(c2c,parts(grouped))?.keyboard).toMatchObject({content:{rows:[{buttons:[{group_id:"exclusive-action",render_data:{style:4},
+    action:{modal:{content:"Confirm this action?",confirm_text:"OK",cancel_text:"No"}}}]}]}});
+  expect(makeReply(group,parts({...grouped,style:3}))?.keyboard).toMatchObject({content:{rows:[{buttons:[{render_data:{style:3}}]}]}});
+  for(const invalid of [{...grouped,style:2},{...grouped,label:"x".repeat(11)},{...grouped,action:{...grouped.action,type:"command"}},
+    {...grouped,action:{...grouped.action,confirmation:{content:"https://example.com"}}},{...grouped,action:{...grouped.action,confirmation:{content:"Open example.com"}}},
+    {...grouped,action:{...grouped.action,confirmation:{content:"x".repeat(41)}}},{...grouped,action:{...grouped.action,confirmation:{content:"Confirm",confirmText:"longer"}}}])
+    expect(makeReply(c2c,parts(invalid as QqBotButton))).toBeUndefined();
+});
+
+test("documented GIF/WebP/BMP images and Ogg audio upload their original bytes without local URL fetching",async()=>{
+  for(const [type,bytes,name,mime]of [
+    ["image",Buffer.from("GIF89a1234567"),"image.gif","image/gif"],
+    ["image",Buffer.from("RIFF0000WEBPVP8 "),"image.webp","image/webp"],
+    ["image",Buffer.from("BM123456789012"),"image.bmp","image/bmp"],
+    ["audio",Buffer.from("OggSsynthetic"),"audio.ogg","audio/ogg"],
+  ]as const){
+    const bodies:Record<string,unknown>[]=[];
+    const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+      if(String(input).includes("getAppAccessToken"))return token();const body=jsonBody(init);bodies.push(body);
+      return String(input).endsWith("/files")?Response.json({file_info:"uploaded"}):Response.json({id:"receipt"});
+    })as typeof fetch;
+    const content=makeReply(c2c,[{type,bytes,name}]);expect(content).toBeDefined();
+    if(type==="image")expect(content?.image?.mime).toBe(mime);else expect(content?.media?.mime).toBe(mime);
+    expect((await new QqBotApi(config,request).reply(c2c,"incoming",1,content!,signal())).status).toBe("accepted");
+    expect(bodies[0]).toMatchObject({file_data:bytes.toString("base64"),file_type:type==="image"?1:3});
+  }
+});
