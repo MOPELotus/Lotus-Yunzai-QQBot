@@ -175,7 +175,7 @@ test("webhook mode runs four conversation routes, image upload and unsupported m
         .toEqual({ status: "unsupported" });
       const image = { type: "image", bytes: new Uint8Array([137,80,78,71,13,10,26,10,0]), name: "image.png" } as const;
       const receipt = await gateway.send(route, [image], signal());
-      expect(receipt.status).toBe(type === "DIRECT_MESSAGE_CREATE" ? "unsupported" : "accepted");
+      expect(receipt.status).toBe("accepted");
     }
     expect(incoming).toHaveLength(4);
     expect(posts).toContain("/v2/users/user/files");

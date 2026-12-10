@@ -1,0 +1,188 @@
+import { expect, test } from "bun:test";
+import { sign } from "node:crypto";
+import { QqBotApi, makeReply } from "./api.ts";
+import { createQqBotGateway } from "./host.ts";
+import { webhookKeys } from "./webhook.ts";
+import { parseQqBotMessage } from "./protocol.ts";
+import type { QqBotButton, QqBotConversation, QqBotMessage, QqBotOutgoingPart } from "./protocol.ts";
+
+const config = { instance: "media-test", appId: "12345", appSecret: "synthetic-only", transport: "webhook" as const,
+  groupAndPrivate: true, guild: "public" as const, guildDirect: true };
+const c2c: QqBotConversation = { kind: "private", transportKind: "c2c", id: "opaque-user" };
+const group: QqBotConversation = { kind: "group", transportKind: "group", id: "opaque-group" };
+const guild: QqBotConversation = { kind: "channel", transportKind: "guild", id: "channel", parentId: "guild" };
+const dm: QqBotConversation = { kind: "private", transportKind: "dm", id: "direct-guild" };
+const signal = () => new AbortController().signal;
+const token = () => Response.json({ access_token: "synthetic-access-token", expires_in: 7200 });
+const jsonBody = (init?: RequestInit) => JSON.parse(String(init?.body));
+const button: QqBotButton = { id: "next", label: "Next", action: { type: "command", data: "#next", enter: true, reply: true,
+  permission: { type: "users", ids: ["actor-openid"] } } };
+
+test("bounded binary audio, video and file uploads use correct C2C/group types without reading paths", async () => {
+  for (const conversation of [c2c, group]) {
+    const sent: { path: string; body: Record<string, unknown> }[] = [];
+    const request = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname.includes("getAppAccessToken")) return token();
+      const body = jsonBody(init); sent.push({ path: url.pathname, body });
+      return url.pathname.endsWith("/files") ? Response.json({ file_info: "signed-file-info".repeat(100) }) : Response.json({ id: "receipt" });
+    }) as typeof fetch;
+    const api = new QqBotApi(config, request);
+    const fixtures = [
+      ["audio", Buffer.from("#!SILK_V3synthetic"), "audio.silk", 3],
+      ["audio", Buffer.from("RIFF0000WAVEsynthetic"), "audio.wav", 3],
+      ["audio", Buffer.from("ID3synthetic"), "audio.mp3", 3],
+      ["audio", Buffer.from("fLaCsynthetic"), "audio.flac", 3],
+      ["video", Buffer.from("0000ftypmp42synthetic"), "video.mp4", 2],
+      ["file", Buffer.from("synthetic document"), "report.txt", 4],
+    ] as const;
+    for (const [type, bytes, name, fileType] of fixtures) {
+      const reply = makeReply(conversation, [{ type, bytes, name }]); expect(reply).toBeDefined();
+      expect(await api.reply(conversation, "incoming", 1, reply!, signal())).toMatchObject({status: "accepted"});
+      expect(sent.at(-2)?.body).toMatchObject({ file_type: fileType, file_data: bytes.toString("base64"), srv_send_msg: false });
+      if (type === "file") expect(sent.at(-2)?.body.file_name).toBe(name);
+      expect(sent.at(-1)?.body).toMatchObject({ msg_type: 7, msg_id: "incoming", msg_seq: 1 });
+    }
+    expect(makeReply(conversation,[{type:"audio",bytes:new Uint8Array([1]),name:"bad"}])).toBeUndefined();
+    expect(makeReply(conversation,[{type:"file",bytes:new Uint8Array([1]),name:"../secret"}])).toBeUndefined();
+    expect(makeReply(conversation,[{type:"file",bytes:new Uint8Array(64*1024*1024+1),name:"huge"}])).toBeUndefined();
+  }
+});
+
+test("large media follows bounded chunk prepare/PUT/part-finish/complete with no auth on storage URLs",async()=>{
+  const bytes=new Uint8Array(6*1024*1024);bytes.fill(17);
+  const calls: {path:string; method:string; body?:Record<string,unknown>}[]=[];
+  const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+    const url=new URL(String(input));const headers=new Headers(init?.headers);
+    if(url.pathname.includes("getAppAccessToken"))return token();
+    if(url.hostname.endsWith(".myqcloud.com")){
+      expect(headers.get("authorization")).toBeNull();expect(init?.method).toBe("PUT");
+      expect((init?.body as Uint8Array).byteLength).toBe(3*1024*1024);calls.push({path:url.pathname,method:"PUT"});return new Response(null,{status:200});
+    }
+    const body=jsonBody(init);calls.push({path:url.pathname,method:init?.method??"GET",body});
+    if(url.pathname.endsWith("/upload_prepare")){
+      expect(body).toMatchObject({file_type:4,file_size:bytes.length,file_name:"large.bin"});
+      expect(body.md5).toMatch(/^[a-f0-9]{32}$/u);expect(body.sha1).toMatch(/^[a-f0-9]{40}$/u);
+      return Response.json({upload_id:"upload-1",block_size:3*1024*1024,parts:[1,2].map(index=>({index,presigned_url:`https://bucket.cos.ap-guangzhou.myqcloud.com/part-${index}?synthetic=signature`}))});
+    }
+    if(url.pathname.endsWith("/upload_part_finish"))return Response.json({});
+    if(url.pathname.endsWith("/files")){expect(body).toEqual({upload_id:"upload-1"});return Response.json({file_info:"complete-info"});}
+    return Response.json({id:"large-receipt"});
+  }) as typeof fetch;
+  const api=new QqBotApi(config,request);
+  expect(await api.reply(c2c,"trigger",1,makeReply(c2c,[{type:"file",bytes,name:"large.bin"}])!,signal())).toMatchObject({status:"accepted"});
+  expect(calls.map(call=>call.path.split("/").at(-1))).toEqual(["upload_prepare","part-1","upload_part_finish","part-2","upload_part_finish","files","messages"]);
+  let external=false;
+  const malicious=(async(input:URL|RequestInfo)=>{
+    const url=new URL(String(input));if(url.pathname.includes("getAppAccessToken"))return token();
+    if(url.pathname.endsWith("/upload_prepare"))return Response.json({upload_id:"x",block_size:bytes.length,parts:[{index:1,presigned_url:"https://127.0.0.1/private"}]});
+    external=true;throw new Error("unexpected external request");
+  }) as typeof fetch;
+  expect(await new QqBotApi(config,malicious).reply(c2c,"trigger",1,makeReply(c2c,[{type:"file",bytes,name:"large.bin"}])!,signal())).toEqual({status:"unknown"});
+  expect(external).toBe(false);
+});
+
+test("Markdown and template keyboards preserve explicit actor permissions and reject malformed combinations",async()=>{
+  for(const conversation of [c2c,group,guild,dm]){
+    const posts:Record<string,unknown>[]=[];
+    const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+      if(String(input).includes("getAppAccessToken"))return token();posts.push(jsonBody(init));return Response.json({id:"rich-receipt"});
+    }) as typeof fetch;
+    const parts:QqBotOutgoingPart[]=[{type:"markdown",content:"**Example**"},{type:"keyboard",rows:[{buttons:[button]}]}];
+    const content=makeReply(conversation,parts)!;expect(content).toBeDefined();
+    expect(await new QqBotApi(config,request).reply(conversation,"trigger",1,content,signal())).toMatchObject({status:"accepted"});
+    expect(posts[0]).toMatchObject({markdown:{content:"**Example**"},keyboard:{content:{rows:[{buttons:[{id:"next",action:{type:2,data:"#next",permission:{type:0,specify_user_ids:["actor-openid"]},enter:true,reply:true}}]}]}}});
+    if(conversation.transportKind==="c2c"||conversation.transportKind==="group")expect(posts[0]?.msg_type).toBe(2);
+    expect(makeReply(conversation,[{type:"markdown",templateId:"template-1",params:[{key:"body",values:["value"]}]},{type:"keyboard",id:"keyboard-template"}]))
+      .toMatchObject({markdown:{custom_template_id:"template-1",params:[{key:"body",values:["value"]}]},keyboard:{id:"keyboard-template"}});
+    expect(makeReply(conversation,[{type:"keyboard",id:"template"}])).toBeUndefined();
+    expect(makeReply(conversation,[{type:"markdown",content:"x"},{type:"keyboard",rows:[{buttons:[button,button]}]}])).toBeUndefined();
+  }
+  expect(makeReply(group,[{type:"markdown",content:"x"},{type:"keyboard",rows:[{buttons:[{...button,action:{type:"url",data:"file:///secret"}}]}]}])).toBeUndefined();
+  expect(makeReply(group,[{type:"markdown",content:"x"},{type:"keyboard",rows:[{buttons:[{...button,action:{type:"callback",data:"data",permission:{type:"roles",ids:["1"]}}}]}]}])).toBeUndefined();
+});
+
+test("own accepted receipts can be recalled in all scenes once and never cross scopes or unknown sends",async()=>{
+  const cases=[
+    ["C2C_MESSAGE_CREATE",{author:{user_openid:"actor"}},"/v2/users/actor/messages/own"],
+    ["GROUP_AT_MESSAGE_CREATE",{author:{member_openid:"actor"},group_openid:"group"},"/v2/groups/group/messages/own"],
+    ["AT_MESSAGE_CREATE",{author:{id:"actor"},guild_id:"guild",channel_id:"channel"},"/channels/channel/messages/own?hidetip=false"],
+    ["DIRECT_MESSAGE_CREATE",{author:{id:"actor"},guild_id:"direct"},"/dms/direct/messages/own?hidetip=false"],
+  ] as const;
+  for(const[type,fields,path]of cases){
+    const deleted:string[]=[];
+    const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+      if(String(input).includes("getAppAccessToken"))return token();
+      if(init?.method==="DELETE"){deleted.push(new URL(String(input)).pathname+new URL(String(input)).search);return new Response(null,{status:200});}
+      return Response.json({id:"own"});
+    })as typeof fetch;
+    const gateway=createQqBotGateway(config,{request});const c=new AbortController();let incoming:QqBotMessage|undefined;
+    const running=gateway.start(async message=>{incoming=message;},c.signal);
+    try{
+      const timestamp=String(Math.floor(Date.now()/1000));const body=JSON.stringify({op:0,t:type,d:{id:"trigger",timestamp:new Date().toISOString(),content:"test",...fields}});
+      await gateway.handleWebhook(new Request("https://local/webhook",{method:"POST",body,headers:{"x-bot-appid":config.appId,"x-signature-timestamp":timestamp,"x-signature-ed25519":sign(null,Buffer.from(timestamp+body),webhookKeys(config.appSecret).privateKey).toString("hex")}}));
+      for(let i=0;i<50&&!incoming;i++)await Bun.sleep(1);expect(incoming).toBeDefined();
+      const route={...incoming!,replyTo:incoming!.messageId};
+      expect(await gateway.recall(route,"trigger",signal())).toBe("unsupported");
+      expect(await gateway.send(route,[{type:"text",text:"reply"}],signal())).toMatchObject({status:"accepted"});
+      expect(await gateway.recall({...route,scope:{...route.scope,instance:"other"}},"own",signal())).toBe("unsupported");
+      expect(await Promise.all([gateway.recall(route,"own",signal()),gateway.recall(route,"own",signal())])).toEqual(["confirmed","confirmed"]);
+      expect(deleted).toEqual([path]);
+    }finally{c.abort();await running;}
+  }
+});
+
+test("known callback buttons expose opaque actor context once and acknowledge invalid or replayed interactions without executing data",async()=>{
+  const acknowledgements:unknown[]=[];const handled:unknown[]=[];const c=new AbortController();let message:QqBotMessage|undefined;
+  const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+    const url=new URL(String(input));if(url.pathname.includes("getAppAccessToken"))return token();
+    if(url.pathname.startsWith("/interactions/")){acknowledgements.push(jsonBody(init));return new Response(null,{status:200});}
+    return Response.json({id:"button-message"});
+  })as typeof fetch;
+  const gateway=createQqBotGateway({...config,interactions:true},{request,onInteraction:async event=>{handled.push(event);return 0 as const;}});
+  const running=gateway.start(async incoming=>{message=incoming;},c.signal);
+  const deliver=async(type:string,d:unknown)=>{
+    const ts=String(Math.floor(Date.now()/1000));const body=JSON.stringify({op:0,t:type,d});
+    return gateway.handleWebhook(new Request("https://local/",{method:"POST",body,headers:{"x-bot-appid":config.appId,"x-signature-timestamp":ts,"x-signature-ed25519":sign(null,Buffer.from(ts+body),webhookKeys(config.appSecret).privateKey).toString("hex")}}));
+  };
+  try{
+    await deliver("GROUP_AT_MESSAGE_CREATE",{id:"trigger",timestamp:new Date().toISOString(),group_openid:"group",author:{member_openid:"actor-openid"},content:"start"});
+    for(let i=0;i<50&&!message;i++)await Bun.sleep(1);expect(message).toBeDefined();
+    const callback:QqBotButton={...button,action:{type:"callback",data:"opaque-action",permission:{type:"users",ids:["actor-openid"]}}};
+    expect(await gateway.send({...message!,replyTo:message!.messageId},[{type:"markdown",content:"Choose"},{type:"keyboard",rows:[{buttons:[callback]}]}],signal())).toMatchObject({status:"accepted"});
+    const interaction={id:"event-1",type:11,chat_type:1,group_openid:"group",group_member_openid:"actor-openid",data:{resolved:{button_id:"next",button_data:"opaque-action"}}};
+    await deliver("INTERACTION_CREATE",interaction);
+    for(let i=0;i<50&&acknowledgements.length<1;i++)await Bun.sleep(1);
+    expect(handled).toHaveLength(1);expect(handled[0]).toMatchObject({actor:"actor-openid",eventId:"event-1",messageId:"button-message",data:"opaque-action",scope:{account:config.appId,instance:config.instance}});
+    expect(acknowledgements).toEqual([{code:0}]);
+    await deliver("INTERACTION_CREATE",interaction);
+    await deliver("INTERACTION_CREATE",{...interaction,id:"event-2",group_member_openid:"wrong-actor"});
+    await deliver("INTERACTION_CREATE",{...interaction,id:"event-3",group_openid:"wrong-group"});
+    await deliver("INTERACTION_CREATE",{...interaction,id:"event-4",data:{resolved:{button_id:"next",button_data:"#登录 stolen"}}});
+    for(let i=0;i<50&&acknowledgements.length<5;i++)await Bun.sleep(1);
+    expect(handled).toHaveLength(1);expect(acknowledgements).toEqual([{code:0},{code:3},{code:4},{code:4},{code:4}]);
+  }finally{c.abort();await running;}
+});
+
+test("uncertain recall is not replayed, and explicit rejection remains distinct", async () => {
+  for (const [status, expected] of [[503,"unknown"],[403,"rejected"],[204,"confirmed"]] as const) {
+    let deletes=0;
+    const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+      if(String(input).includes("getAppAccessToken"))return token();
+      expect(init?.method).toBe("DELETE");deletes++;
+      return new Response(null,{status});
+    }) as typeof fetch;
+    expect(await new QqBotApi(config,request).recall(c2c,"own",signal())).toBe(expected);
+    expect(deletes).toBe(1);
+  }
+});
+
+
+test("incoming signed attachment URLs preserve media kinds and reject unsafe or oversized sources", () => {
+  const url="https://cdn.example.test/object?signature="+"x".repeat(1024);
+  const message=parseQqBotMessage("C2C_MESSAGE_CREATE",{id:"incoming",timestamp:new Date().toISOString(),author:{user_openid:"actor"},
+    attachments:[...(["image/png","audio/silk","video/mp4","application/pdf"].map(content_type=>({url,content_type,filename:"asset"}))),
+      {url:"https://user:password@example.test/private"},{url:"http://example.test/private"},{url:url+"x".repeat(8192)}]},config);
+  expect(message?.parts.map(part=>part.type)).toEqual(["image","audio","video","file"]);
+  for(const part of message!.parts) if("id" in part) expect(part.id).toBe(url);
+});

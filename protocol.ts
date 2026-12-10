@@ -6,6 +6,7 @@ export interface QqBotConfig {
   readonly appSecret: string;
   readonly sandbox?: boolean;
   readonly groupAndPrivate?: boolean;
+  readonly interactions?: boolean;
   readonly guild?: "public" | "private" | "off";
   readonly guildDirect?: boolean;
 }
@@ -27,8 +28,36 @@ type TextPart = { readonly type: "text"; readonly text: string };
 type Mention = { readonly type: "mention"; readonly id: string };
 export type QqBotIncomingPart = TextPart | Mention |
   { readonly type: QqBotMedia; readonly id: string; readonly name?: string };
-export type QqBotOutgoingPart = TextPart | Mention |
+export interface QqBotButton {
+  readonly id: string;
+  readonly label: string;
+  readonly visitedLabel?: string;
+  readonly style?: 0 | 1;
+  readonly action: {
+    readonly type: "url" | "callback" | "command";
+    readonly data: string;
+    readonly permission?: { readonly type: "all" | "admin" | "users" | "roles"; readonly ids?: readonly string[] };
+    readonly enter?: boolean;
+    readonly reply?: boolean;
+  };
+}
+export type QqBotMarkdownPart = { readonly type: "markdown"; readonly content: string } |
+  { readonly type: "markdown"; readonly templateId: string; readonly params: readonly { readonly key: string; readonly values: readonly string[] }[] };
+export type QqBotKeyboardPart = { readonly type: "keyboard"; readonly id: string } |
+  { readonly type: "keyboard"; readonly rows: readonly { readonly buttons: readonly QqBotButton[] }[] };
+export type QqBotRecallResult = "confirmed" | "rejected" | "unknown" | "unsupported";
+export type QqBotOutgoingPart = TextPart | Mention | QqBotMarkdownPart | QqBotKeyboardPart |
   { readonly type: QqBotMedia; readonly bytes: Uint8Array; readonly name: string };
+export interface QqBotInteraction {
+  readonly scope: QqBotScope;
+  readonly conversation: QqBotConversation;
+  readonly actor: string;
+  readonly eventId: string;
+  readonly buttonId: string;
+  readonly data: string;
+  readonly messageId?: string;
+  readonly permission: QqBotButton["action"]["permission"];
+}
 export interface QqBotMessage {
   readonly scope: QqBotScope;
   readonly conversation: QqBotConversation;
@@ -53,10 +82,10 @@ export const opaqueId = (value: unknown): string | undefined =>
 export const object = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined;
 
-export function qqBotIntents(config: Pick<QqBotConfig, "groupAndPrivate" | "guild" | "guildDirect">): number {
+export function qqBotIntents(config: Pick<QqBotConfig, "groupAndPrivate" | "guild" | "guildDirect" | "interactions">): number {
   return (config.groupAndPrivate !== false ? 1 << 25 : 0) |
     (config.guild === "public" ? 1 << 30 : config.guild === "private" ? 1 << 9 : 0) |
-    (config.guildDirect ? 1 << 12 : 0);
+    (config.guildDirect ? 1 << 12 : 0) | (config.interactions ? 1 << 26 : 0);
 }
 
 export function validateConfig(config: QqBotConfig): void {
@@ -64,7 +93,7 @@ export function validateConfig(config: QqBotConfig): void {
       typeof config.appId !== "string" || !/^\d{1,32}$/u.test(config.appId) ||
       !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
       (config.transport !== undefined && config.transport !== "ws" && config.transport !== "webhook") ||
-      [config.sandbox, config.groupAndPrivate, config.guildDirect].some(value => value !== undefined && typeof value !== "boolean") ||
+      [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions].some(value => value !== undefined && typeof value !== "boolean") ||
       (config.guild !== undefined && !["public", "private", "off"].includes(config.guild)) || !qqBotIntents(config)) {
     throw new Error("QQ 官方 Bot 配置无效。");
   }
@@ -135,9 +164,9 @@ function inboundParts(body: Readonly<Record<string, unknown>>, kind: QqBotConver
   }
   for (const asset of Array.isArray(body.attachments) ? body.attachments : []) {
     const attachment = object(asset);
-    const source = opaqueId(attachment?.url);
+    const source = typeof attachment?.url === "string" && attachment.url.length <= 8192 && !/[\p{Cc}\p{Cf}]/u.test(attachment.url) ? attachment.url : undefined;
     const url = source && URL.parse(source.startsWith("//") ? "https:" + source : source);
-    if (!url || url.protocol !== "https:" || url.username || url.password || !opaqueId(url.href)) continue;
+    if (!url || url.protocol !== "https:" || url.username || url.password || url.href.length > 8192) continue;
     const mime = typeof attachment?.content_type === "string" ? attachment.content_type.toLowerCase() : "";
     const category = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") || mime === "voice" ? "audio"
       : mime.startsWith("video/") ? "video" : "file";
@@ -186,7 +215,7 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
   const input = object(value);
   const config = {
     instance: input?.instance, transport: input?.transport, appId: input?.appId, appSecret: input?.appSecret,
-    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate,
+    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions,
     guild: input?.guild, guildDirect: input?.guildDirect,
   } as QqBotConfig;
   validateConfig(config);

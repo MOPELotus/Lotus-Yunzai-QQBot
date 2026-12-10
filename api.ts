@@ -1,15 +1,20 @@
 // QQ Open Platform API contract, documented at Tencent bot-docs 645787a.
+import { createHash } from "node:crypto";
+import { markdown, keyboard, type WireMarkdown, type WireKeyboard } from "./rich-content.ts";
 import { opaqueId, object, pathFor, type QqBotConfig, type QqBotConversation,
-  type QqBotOutgoingPart, type QqBotReceipt } from "./protocol.ts";
+  type QqBotOutgoingPart, type QqBotReceipt, type QqBotRecallResult } from "./protocol.ts";
 
 const tokenUrl = "https://bots.qq.com/app/getAppAccessToken";
 const production = "api.sgroup.qq.com";
 const sandbox = "sandbox.api.sgroup.qq.com";
-const limitBytes = 5 * 1024 * 1024;
+export const inlineMediaLimit = 5 * 1024 * 1024;
+export const mediaByteLimit = 64 * 1024 * 1024;
 const auditCodes = new Set([304023, 304024]);
 
 type WireBody = Readonly<Record<string, unknown>> | FormData;
-export type ReplyContent = { readonly text: string; readonly image?: { readonly bytes: Uint8Array; readonly mime: string } };
+export interface ReplyMedia { readonly bytes: Uint8Array; readonly mime: string; readonly kind: "image" | "audio" | "video" | "file"; readonly name: string }
+export type ReplyContent = { readonly text: string; readonly image?: { readonly bytes: Uint8Array; readonly mime: string };
+  readonly media?: ReplyMedia; readonly markdown?: WireMarkdown; readonly keyboard?: WireKeyboard };
 
 export function gatewayLocation(value: unknown, useSandbox = false): URL | undefined {
   const raw = opaqueId(value);
@@ -32,38 +37,50 @@ export function sendReceipt(status: number, payload: unknown): QqBotReceipt {
     opaqueId(time) !== undefined ? { timestamp: time as number | string } : {}) };
 }
 
-function imageType(bytes: Uint8Array): string | undefined {
-  if (bytes.length < 9 || bytes.length > limitBytes) return;
-  const head = Buffer.from(bytes.subarray(0, 8));
-  if (head.equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
-  if (head[0] === 255 && head[1] === 216 && head[2] === 255) return "image/jpeg";
+function mediaType(kind: ReplyMedia["kind"], bytes: Uint8Array): string | undefined {
+  if (!bytes.length || bytes.length > mediaByteLimit) return;
+  const head = Buffer.from(bytes.subarray(0, 16));
+  if (kind === "file") return "application/octet-stream";
+  if (kind === "image") {
+    if (head.length >= 9 && head.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+    if (head.length >= 3 && head[0] === 255 && head[1] === 216 && head[2] === 255) return "image/jpeg";
+  } else if (kind === "video" && head.length >= 12 && head.subarray(4, 8).toString() === "ftyp") return "video/mp4";
+  else if (kind === "audio") {
+    if (head.toString().startsWith("#!SILK_V3") || head.subarray(1).toString().startsWith("#!SILK_V3")) return "audio/silk";
+    if (head.subarray(0, 4).toString() === "RIFF" && head.subarray(8, 12).toString() === "WAVE") return "audio/wav";
+    if (head.subarray(0, 3).toString() === "ID3" || head[0] === 255 && (head[1]! & 0xe0) === 0xe0) return "audio/mpeg";
+    if (head.subarray(0, 4).toString() === "fLaC") return "audio/flac";
+  }
 }
-
+function fileName(name: unknown) {
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\\p{Cc}]/u.test(name) && name !== "." && name !== "..";
+}
 export function makeReply(conversation: QqBotConversation, parts: readonly QqBotOutgoingPart[]): ReplyContent | undefined {
-  let text = "";
-  let image: ReplyContent["image"];
+  let text = ""; let media: ReplyMedia | undefined; let md: WireMarkdown | undefined; let keys: WireKeyboard | undefined;
   const guild = conversation.transportKind === "guild" || conversation.transportKind === "dm";
   for (const part of parts) {
     switch (part.type) {
       case "text":
+        if (typeof part.text !== "string") return;
         text += guild ? part.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
           .replaceAll("@everyone", "@\u200beveryone") : part.text;
         break;
       case "mention":
         if (!guild || !/^\d{1,32}$/u.test(part.id)) return;
-        text += "<@!" + part.id + ">";
-        break;
-      case "image": {
-        const mime = imageType(part.bytes);
-        if (image || !mime || conversation.transportKind === "dm") return;
-        image = { bytes: part.bytes, mime };
-        break;
+        text += "<@!" + part.id + ">"; break;
+      case "image": case "audio": case "video": case "file": {
+        if (!(part.bytes instanceof Uint8Array) || !fileName(part.name) || media || guild && part.type !== "image") return;
+        const mime = mediaType(part.type, part.bytes); if (!mime) return;
+        media = { kind: part.type, bytes: part.bytes, mime, name: part.name }; break;
       }
+      case "markdown": if (md || !(md = markdown(part))) return; break;
+      case "keyboard": if (keys || !(keys = keyboard(part, conversation))) return; break;
       default: return;
     }
   }
-  if (text.length > 2_000 || (!text.trim() && !image)) return;
-  return { text, image };
+  if (text.length > 2_000 || (!text.trim() && !media && !md) || media && (md || keys) || keys && !md || md && text.trim()) return;
+  if (media?.kind === "image") return { text, image: { bytes: media.bytes, mime: media.mime } };
+  return { text, image: undefined, ...(media && { media }), ...(md && { markdown: md }), ...(keys && { keyboard: keys }) };
 }
 
 type ApiReply = { readonly status: number; readonly body: unknown };
@@ -140,32 +157,91 @@ export class QqBotApi {
     return { url, token: await this.#token(signal) };
   }
 
+  async #upload(conversation: QqBotConversation, media: ReplyMedia, signal: AbortSignal): Promise<ApiReply> {
+    const base = pathFor(conversation).replace(/\/messages$/u, "");
+    const type = { image: 1, video: 2, audio: 3, file: 4 }[media.kind];
+    if (media.bytes.byteLength <= inlineMediaLimit) return this.#open(base + "/files", "POST", signal, {
+      file_type: type, file_data: Buffer.from(media.bytes).toString("base64"), srv_send_msg: false,
+      ...(media.kind === "file" && { file_name: media.name }),
+    });
+    // Current official Node SDK's upload_prepare -> presigned PUT -> upload_part_finish -> files contract.
+    const hash = (algorithm: string, bytes = media.bytes) => createHash(algorithm).update(bytes).digest("hex");
+    const prepared = await this.#open(base + "/upload_prepare", "POST", signal, {
+      file_type: type, file_name: media.name, file_size: media.bytes.byteLength, md5: hash("md5"), sha1: hash("sha1"),
+      md5_10m: hash("md5", media.bytes.subarray(0, 10_002_432)),
+    });
+    if (prepared.status < 200 || prepared.status >= 300) return prepared;
+    const source = object(prepared.body); const uploadId = opaqueId(source?.upload_id);
+    const block = source?.block_size, parts = source?.parts;
+    if (!uploadId || typeof block !== "number" || !Number.isSafeInteger(block) || block < 1 || block > mediaByteLimit ||
+        !Array.isArray(parts) || parts.length !== Math.ceil(media.bytes.byteLength / block) || parts.length > 1024) throw new QqBotApiError("protocol");
+    const uploads: { index: number; url: URL }[] = [];
+    for (let index = 0; index < parts.length; index++) {
+      const part = object(parts[index]); const url = typeof part?.presigned_url === "string" ? URL.parse(part.presigned_url) : null;
+      if (part?.index !== index + 1 || !url || url.protocol !== "https:" || url.username || url.password || url.port ||
+          !url.hostname.endsWith(".myqcloud.com") || url.hash) throw new QqBotApiError("protocol");
+      uploads.push({ index: index + 1, url });
+    }
+    for (const part of uploads) {
+      signal.throwIfAborted();
+      const bytes = media.bytes.subarray((part.index - 1) * block, Math.min(part.index * block, media.bytes.byteLength));
+      const uploaded = await this.request(part.url, { method: "PUT", body: new Uint8Array(bytes), redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]), headers: { "Content-Length": String(bytes.length) } });
+      if (!uploaded.ok) return { status: uploaded.status, body: undefined };
+      const finished = await this.#open(base + "/upload_part_finish", "POST", signal,
+        { upload_id: uploadId, part_index: part.index, block_size: bytes.length, md5: hash("md5", bytes) });
+      if (finished.status < 200 || finished.status >= 300) return finished;
+    }
+    return this.#open(base + "/files", "POST", signal, { upload_id: uploadId });
+  }
+
+  async acknowledgeInteraction(eventId: string, code: 0 | 1 | 2 | 3 | 4 | 5, signal: AbortSignal): Promise<QqBotRecallResult> {
+    if (!opaqueId(eventId)) return "unsupported";
+    try {
+      const result = await this.#open("/interactions/" + encodeURIComponent(eventId), "PUT", signal, { code });
+      if (result.status === 408 || result.status >= 500) return "unknown";
+      const failure = Number(object(result.body)?.code);
+      return result.status >= 200 && result.status < 300 && (!Number.isFinite(failure) || failure === 0) ? "confirmed" : "rejected";
+    } catch { return "unknown"; }
+  }
+
+  async recall(conversation: QqBotConversation, messageId: string, signal: AbortSignal): Promise<QqBotRecallResult> {
+    if (!opaqueId(messageId)) return "unsupported";
+    try {
+      const path = pathFor(conversation) + "/" + encodeURIComponent(messageId) +
+        (conversation.transportKind === "guild" || conversation.transportKind === "dm" ? "?hidetip=false" : "");
+      const result = await this.#open(path, "DELETE", signal);
+      if (result.status === 408 || result.status >= 500) return "unknown";
+      const code = Number(object(result.body)?.code);
+      return result.status >= 200 && result.status < 300 && (!Number.isFinite(code) || code === 0) ? "confirmed" : "rejected";
+    } catch { return "unknown"; }
+  }
+
   async reply(conversation: QqBotConversation, trigger: string, sequence: number, content: ReplyContent,
     signal: AbortSignal): Promise<QqBotReceipt> {
     const path = pathFor(conversation);
     const v2 = conversation.transportKind === "c2c" || conversation.transportKind === "group";
+    const media = content.media ?? (content.image ? { ...content.image, kind: "image" as const, name: "image." + (content.image.mime === "image/png" ? "png" : "jpg") } : undefined);
     let body: WireBody;
     try {
       if (v2) {
-        if (content.image) {
-          // The pinned Tencent Node SDK implements small inline images via file_data.
-          const media = await this.#open(path.replace(/\/messages$/u, "/files"), "POST", signal,
-            { file_type: 1, file_data: Buffer.from(content.image.bytes).toString("base64"), srv_send_msg: false });
-          const file = object(media.body)?.file_info;
-          if (media.status < 200 || media.status >= 300 || typeof file !== "string" || !file) {
-            return { status: media.status >= 500 || media.status === 408 ? "unknown" : "rejected" };
+        if (media) {
+          const uploaded = await this.#upload(conversation, media, signal);
+          const rawFile = object(uploaded.body)?.file_info;
+          const file = typeof rawFile === "string" && rawFile.length > 0 && rawFile.length <= 65_536 && !/[\p{Cc}]/u.test(rawFile) ? rawFile : undefined;
+          const code = Number(object(uploaded.body)?.code);
+          if (uploaded.status < 200 || uploaded.status >= 300 || !file || Number.isFinite(code) && code !== 0) {
+            return { status: uploaded.status >= 500 || uploaded.status === 408 ? "unknown" : "rejected" };
           }
           body = { content: content.text || " ", msg_type: 7, media: { file_info: file }, msg_id: trigger, msg_seq: sequence };
-        } else body = { content: content.text, msg_type: 0, msg_id: trigger, msg_seq: sequence };
-      } else if (content.image && conversation.transportKind === "guild") {
-        body = new FormData();
-        body.set("msg_id", trigger);
+        } else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }), msg_type: 2 } : { content: content.text, msg_type: 0 }),
+          msg_id: trigger, msg_seq: sequence };
+      } else if (media?.kind === "image") {
+        body = new FormData(); body.set("msg_id", trigger);
         if (content.text) body.set("content", content.text);
-        const bytes = new Uint8Array(content.image.bytes);
-        body.set("file_image", new Blob([bytes], { type: content.image.mime }),
-          content.image.mime === "image/png" ? "image.png" : "image.jpg");
-      } else if (content.image) return { status: "unsupported" };
-      else body = { content: content.text, msg_id: trigger };
+        body.set("file_image", new Blob([new Uint8Array(media.bytes)], { type: media.mime }), media.name);
+      } else if (media) return { status: "unsupported" };
+      else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }) } : { content: content.text }), msg_id: trigger };
       const result = await this.#open(path, "POST", signal, body);
       return sendReceipt(result.status, result.body);
     } catch (error) {

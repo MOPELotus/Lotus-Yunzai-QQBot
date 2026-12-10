@@ -1,7 +1,7 @@
 import { makeReply, QqBotApi } from "./api.ts";
 import { runQqBotGateway, type QqBotSocketFactory } from "./gateway.ts";
-import { messageRouteKey, parseQqBotMessage, qqBotIntents, replyLifetime, validateConfig,
-  type QqBotConfig, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotRoute } from "./protocol.ts";
+import { opaqueId, object, messageRouteKey, parseQqBotMessage, qqBotIntents, replyLifetime, validateConfig,
+  type QqBotConfig, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
 
 import { createQqBotWebhook } from "./webhook.ts";
 
@@ -14,6 +14,7 @@ interface ObservedMessage {
 export interface QqBotDependencies {
   readonly request?: typeof fetch;
   readonly connectWebSocket?: QqBotSocketFactory;
+  readonly onInteraction?: (event: QqBotInteraction, signal: AbortSignal) => Promise<0 | 1 | 2 | 3 | 4 | 5> | 0 | 1 | 2 | 3 | 4 | 5;
   readonly onReceiveError?: (error: unknown) => void;
 }
 
@@ -23,6 +24,10 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
   validateConfig(account);
   const api = new QqBotApi(account, dependencies.request);
   const observed = new Map<string, ObservedMessage>();
+  const sent = new Map<string, { conversation: QqBotConversation; expires: number; recall?: Promise<QqBotRecallResult> }>();
+  const callbacks = new Map<string, { route: QqBotRoute; button: QqBotButton; expires: number; messageId: string }>();
+  const interactions = new Set<string>();
+  const interactionKey = (route: QqBotRoute, buttonId: string, data: string) => JSON.stringify([messageRouteKey(route), buttonId, data]);
   let lifecycle: AbortSignal | undefined;
   let online = false;
   let receiver: ((message: QqBotMessage) => Promise<void>) | undefined;
@@ -31,6 +36,9 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     const active = lifecycle;
     const receive = receiver;
     if (!active || active.aborted || !receive) return;
+    if (type === "INTERACTION_CREATE" && account.interactions === true) {
+      void dispatchInteraction(body, active).catch(() => undefined); return;
+    }
     const message = parseQqBotMessage(type, body, account);
     if (!message) return;
     const now = Date.now();
@@ -43,6 +51,49 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     void Promise.resolve().then(async () => {
       if (!active.aborted) await receive(message);
     }).catch(error => { dependencies.onReceiveError?.(error); });
+  }
+  async function dispatchInteraction(input: unknown, signal: AbortSignal) {
+    const body = object(input), data = object(body?.data), resolved = object(data?.resolved);
+    const eventId = opaqueId(body?.id), buttonId = opaqueId(resolved?.button_id);
+    const value = typeof resolved?.button_data === "string" && resolved.button_data.length <= 2048 ? resolved.button_data : undefined;
+    if (!eventId || !buttonId || value === undefined || (body?.type !== 11 && data?.type !== 11)) return;
+    if (interactions.has(eventId)) { await api.acknowledgeInteraction(eventId, 3, signal); return; }
+    interactions.add(eventId); if (interactions.size > 2048) interactions.delete(interactions.values().next().value!);
+    const actor = opaqueId(body?.group_member_openid ?? body?.user_openid ?? resolved?.user_id);
+    let conversation: QqBotConversation | undefined;
+    if ((body?.scene === "group" || body?.chat_type === 1) && account.groupAndPrivate !== false) {
+      const id = opaqueId(body.group_openid); if (id) conversation = {kind:"group",transportKind:"group",id};
+    } else if ((body?.scene === "c2c" || body?.chat_type === 2) && account.groupAndPrivate !== false && actor) {
+      conversation = {kind:"private",transportKind:"c2c",id:actor};
+    } else if (body?.scene === "guild" || body?.chat_type === 0) {
+      const guildId = opaqueId(body.guild_id), channelId = opaqueId(body.channel_id);
+      if (guildId && channelId && account.guild !== "off") conversation = {kind:"channel",transportKind:"guild",id:channelId,parentId:guildId};
+      else if (guildId && account.guildDirect) conversation = {kind:"private",transportKind:"dm",id:guildId};
+    }
+    const scope = {adapter:"qqbot",platform:"qq",instance:account.instance,account:account.appId} as const;
+    const route = conversation && {scope,conversation};
+    const known = route && callbacks.get(interactionKey(route, buttonId, value));
+    const permission = known?.button.action.permission ?? {type:"all" as const};
+    let code: 0 | 1 | 2 | 3 | 4 | 5 = 4;
+    if (actor && route && known && known.expires > Date.now() && dependencies.onInteraction &&
+        !(permission.type === "users" && !permission.ids?.includes(actor))) {
+      const timeout = new AbortController();
+      const active = AbortSignal.any([signal, timeout.signal]);
+      const timer = setTimeout(() => timeout.abort(), 2_000);
+      let onAbort: (() => void) | undefined;
+      try {
+        const expired = new Promise<1>(resolve => {
+          onAbort = () => resolve(1);
+          active.addEventListener("abort", onAbort, {once:true});
+          if (active.aborted) resolve(1);
+        });
+        const reply = await Promise.race([expired, dependencies.onInteraction({scope,conversation:route.conversation,actor,eventId,buttonId,data:value,
+          messageId:known.messageId,permission}, active)]);
+        code = [0,1,2,3,4,5].includes(reply) ? reply : 1;
+      } catch { code = 1; }
+      finally { clearTimeout(timer); if (onAbort) active.removeEventListener("abort", onAbort); }
+    }
+    if (!signal.aborted) await api.acknowledgeInteraction(eventId, code, signal);
   }
   const webhook = createQqBotWebhook(account.appId, account.appSecret, dispatch);
   return {
@@ -73,6 +124,8 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
         receiver = undefined;
         online = false;
         observed.clear();
+        sent.clear();
+        callbacks.clear(); interactions.clear();
       }
     },
     async send(route: QqBotRoute, parts: readonly QqBotOutgoingPart[], signal: AbortSignal): Promise<QqBotReceipt> {
@@ -85,8 +138,27 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if (v2 && known.sequence >= 5) return { status: "rejected" };
       const content = makeReply(conversation, parts);
       if (!content) return { status: "unsupported" };
-      return api.reply(conversation, messageId, ++known.sequence, content,
+      const receipt = await api.reply(conversation, messageId, ++known.sequence, content,
         AbortSignal.any([lifecycle, signal]));
+      if (receipt.status === "accepted" && lifecycle && !lifecycle.aborted && !signal.aborted) {
+        sent.set(key(route, receipt.messageId), { conversation, expires: Date.now() + (v2 ? 120_000 : 24 * 60 * 60_000) });
+        if (sent.size > 4096) sent.delete(sent.keys().next().value!);
+        for (const part of parts) if (part.type === "keyboard" && "rows" in part) {
+          for (const row of part.rows) for (const button of row.buttons) if (button.action.type === "callback") {
+            callbacks.set(interactionKey(route, button.id, button.action.data), {route,button:structuredClone(button),
+              messageId:receipt.messageId,expires:Date.now()+5*60_000});
+            if (callbacks.size>2048) callbacks.delete(callbacks.keys().next().value!);
+          }
+        }
+      }
+      return receipt;
+    },
+    async recall(route: QqBotRoute, messageId: string, signal: AbortSignal): Promise<QqBotRecallResult> {
+      if (!lifecycle || lifecycle.aborted || signal.aborted || !online) return "rejected";
+      const own = sent.get(key(route, messageId));
+      if (!own) return "unsupported";
+      if (own.expires <= Date.now()) return "rejected";
+      return own.recall ??= api.recall(own.conversation, messageId, AbortSignal.any([lifecycle, signal]));
     },
   };
 }

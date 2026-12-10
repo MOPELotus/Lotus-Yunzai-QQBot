@@ -1,0 +1,73 @@
+import { opaqueId, type QqBotButton, type QqBotConversation, type QqBotKeyboardPart,
+  type QqBotMarkdownPart } from "./protocol.ts";
+
+export interface WireMarkdown { readonly content?: string; readonly custom_template_id?: string;
+  readonly params?: readonly { readonly key: string; readonly values: readonly string[] }[] }
+export interface WireButton {
+  readonly id: string;
+  readonly render_data: { readonly label: string; readonly visited_label: string; readonly style: number };
+  readonly action: { readonly type: number; readonly data: string;
+    readonly permission: { readonly type: number; readonly specify_user_ids?: readonly string[]; readonly specify_role_ids?: readonly string[] };
+    readonly enter?: boolean; readonly reply?: boolean; readonly unsupport_tips: string };
+}
+export type WireKeyboard = { readonly id: string } | { readonly content: { readonly rows: readonly { readonly buttons: readonly WireButton[] }[] } };
+const bounded = (value: unknown, limit: number) => typeof value === "string" && value.length > 0 && value.length <= limit && !value.includes("\0");
+export function markdown(part: QqBotMarkdownPart): WireMarkdown | undefined {
+  if ("content" in part) return bounded(part.content, 16_384) ? { content: part.content } : undefined;
+  if (!opaqueId(part.templateId) || !Array.isArray(part.params) || part.params.length > 64) return;
+  const keys = new Set<string>();
+  const params = [];
+  for (const param of part.params) {
+    if (!param || !bounded(param.key, 128) || keys.has(param.key) || !Array.isArray(param.values) ||
+        !param.values.length || param.values.length > 16 || !param.values.every((value: unknown) => bounded(value, 4096))) return;
+    keys.add(param.key); params.push({ key: param.key, values: [...param.values] });
+  }
+  const result = { custom_template_id: part.templateId, params };
+  return JSON.stringify(result).length <= 65_536 ? result : undefined;
+}
+function button(part: QqBotButton, guild: boolean): WireButton | undefined {
+  if (!part || !opaqueId(part.id) || !bounded(part.label, 128) ||
+      (part.visitedLabel !== undefined && !bounded(part.visitedLabel, 128)) ||
+      (part.style !== undefined && part.style !== 0 && part.style !== 1) || !part.action ||
+      !bounded(part.action.data, 2048)) return;
+  const { action } = part;
+  const type = { url: 0, callback: 1, command: 2 }[action.type];
+  if (type === undefined || (action.enter !== undefined && typeof action.enter !== "boolean") ||
+      (action.reply !== undefined && typeof action.reply !== "boolean")) return;
+  if (action.type === "url") {
+    const url = URL.parse(action.data);
+    if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
+  }
+  const permission = action.permission ?? { type: "all" };
+  let wirePermission: WireButton["action"]["permission"];
+  if (permission.type === "all" || permission.type === "admin") {
+    if (permission.ids !== undefined) return;
+    wirePermission = { type: permission.type === "all" ? 2 : 1 };
+  } else if (permission.type === "users" || permission.type === "roles") {
+    const ids = permission.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 25 || !ids.every(id => opaqueId(id)) ||
+        new Set(ids).size !== ids.length || permission.type === "roles" && !guild) return;
+    wirePermission = permission.type === "roles" ? { type: 3, specify_role_ids: [...ids] } : { type: 0, specify_user_ids: [...ids] };
+  } else return;
+  return { id: part.id, render_data: { label: part.label, visited_label: part.visitedLabel ?? part.label, style: part.style ?? 0 },
+    action: { type, permission: wirePermission, data: action.data,
+      ...(action.type === "command" && action.enter !== undefined && { enter: action.enter }),
+      ...(action.type === "command" && action.reply !== undefined && { reply: action.reply }),
+      unsupport_tips: part.label } };
+}
+export function keyboard(part: QqBotKeyboardPart, conversation: QqBotConversation): WireKeyboard | undefined {
+  if ("id" in part) return opaqueId(part.id) ? { id: part.id } : undefined;
+  if (!Array.isArray(part.rows) || !part.rows.length || part.rows.length > 5) return;
+  const ids = new Set<string>(); const rows = [];
+  for (const row of part.rows) {
+    if (!row || !Array.isArray(row.buttons) || !row.buttons.length || row.buttons.length > 5) return;
+    const buttons: WireButton[] = [];
+    for (const item of row.buttons) {
+      const value = button(item, conversation.transportKind === "guild");
+      if (!value || ids.has(value.id)) return;
+      ids.add(value.id); buttons.push(value);
+    }
+    rows.push({ buttons });
+  }
+  return { content: { rows } };
+}

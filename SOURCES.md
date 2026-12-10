@@ -4,10 +4,12 @@
 
 | 来源 | 核对范围与固定点 |
 | --- | --- |
-| [Tencent QQ Bot API 文档](https://github.com/tencent-connect/bot-docs/tree/645787a45937e5d9c4f0f61afefdffde0f38696e/docs/develop/api-v2) | 公开事件、会话、消息 API；固定 SHA `645787a45937e5d9c4f0f61afefdffde0f38696e`。 |
-| [Tencent QQ Bot Node SDK](https://github.com/tencent-connect/qqbot-nodejs/tree/429a0f1b798f3b0fcef3679e207dbc0469a1df2d/src/protocol) | 网关生命周期和协议格式；固定 SHA `429a0f1b798f3b0fcef3679e207dbc0469a1df2d`。 |
+| [Tencent QQ Bot API 文档](https://github.com/tencent-connect/bot-docs/tree/645787a45937e5d9c4f0f61afefdffde0f38696e/docs/develop/api-v2) | 公开事件、会话、消息、四场景撤回、Markdown/按钮及交互应答 API；固定 SHA `645787a45937e5d9c4f0f61afefdffde0f38696e`。 |
+| [Tencent QQ Bot Node SDK](https://github.com/tencent-connect/qqbot-nodejs/tree/a5a8d1aa05fd26c9f05ce8cb4109a80e016ef39a/src/protocol) | 网关生命周期、媒体字节与分片上传、Markdown/按钮及回调协议格式；固定 SHA `a5a8d1aa05fd26c9f05ce8cb4109a80e016ef39a`。 |
 | [TRSS QQBot 插件](https://github.com/TimeRainStarSky/Yunzai-QQBot-Plugin/tree/8aafca2d1db32d97271503b0c1d3265d99312f2e) | 仅参考已提供的功能范围，未复制实现；核对 SHA `8aafca2d1db32d97271503b0c1d3265d99312f2e`。 |
 | [官方事件订阅与通知](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/event-emit.html) | 2026-12-10 核对 Webhook 地址验证、回执与网关地址示例；在线页面不视为固定源码版本。 |
 | [官方安全和授权](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/sign.html) | 2026-12-10 核对 Ed25519 派生、原始请求体验签；测试仅使用官方公开示例向量。 |
 
 开发依赖由 `package.json` 和 `bun.lock` 固定。未引入内部协议包或真实凭据。任何第三方依赖仍遵循各自许可证；本说明不授予参考项目、官方平台或第三方素材的额外使用权。
+
+本轮新增实现核对官方文档的 `server-inter/message/send-receive/{send,rich-media,reset}.md`、`trans/msg-btn.md`、`type/markdown.md`、`post_messages.md` 及 `dms/post_dms_messages.md`。当前官方 SDK 的 `api/{media,media-chunked,messages,routes}.ts` 与旧富媒体文档在 `file_data`、文件类型 4 的开放说明上存在差异：本仓库实现 SDK 声明的调用机制，保留真实应用权限和业务开放状态待验证，不以 SDK 类型声明替代平台验收。
