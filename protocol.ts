@@ -8,6 +8,10 @@ export interface QqBotConfig {
   readonly appId: string;
   readonly appSecret: string;
   readonly sandbox?: boolean;
+  readonly markdown?: {readonly mode: "raw" | "template" | "inline" | "legacy"; readonly templateId?: string; readonly textKey?: string};
+  readonly imageMaxBytes?: number;
+  readonly callbackCommands?: boolean;
+  readonly urlToQr?: boolean;
   readonly groupAndPrivate?: boolean;
   readonly interactions?: boolean;
   readonly members?: boolean;
@@ -68,7 +72,11 @@ export type QqBotKeyboardPart = { readonly type: "keyboard"; readonly id: string
   { readonly type: "keyboard"; readonly rows: readonly { readonly buttons: readonly QqBotButton[] }[] };
 export type QqBotRecallResult = "confirmed" | "rejected" | "unknown" | "unsupported";
 export type QqBotOutgoingPart = TextPart | Mention | QqBotMarkdownPart | QqBotKeyboardPart | QqBotLinkCardPart |
-  { readonly type: QqBotMedia; readonly bytes: Uint8Array; readonly name: string };
+  { readonly type: QqBotMedia; readonly bytes: Uint8Array; readonly name: string } |
+  {readonly type:"node";readonly messages:readonly (readonly QqBotOutgoingPart[])[]} |
+  {readonly type:"face";readonly id:string} |
+  {readonly type:"ark"|"embed";readonly data:Readonly<Record<string,unknown>>} |
+  {readonly type:"raw";readonly parts:readonly QqBotOutgoingPart[]};
 export interface QqBotInteraction {
   readonly scope: QqBotScope;
   readonly conversation: QqBotConversation;
@@ -143,7 +151,7 @@ export function validateConfig(config: QqBotConfig): void {
       typeof config.appId !== "string" || !/^\d{1,32}$/u.test(config.appId) ||
       !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
       (config.transport !== undefined && config.transport !== "ws" && config.transport !== "webhook") ||
-      [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions, config.members, config.guildDiscovery, config.userInfo, config.moderationRecall].some(value => value !== undefined && typeof value !== "boolean") ||
+      [config.callbackCommands, config.urlToQr, config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions, config.members, config.guildDiscovery, config.userInfo, config.moderationRecall].some(value => value !== undefined && typeof value !== "boolean") ||
       (config.noticeGroups !== undefined && (!Array.isArray(config.noticeGroups) || config.noticeGroups.length > noticeGroupNames.length ||
         !config.noticeGroups.every(name => noticeGroupNames.includes(name)) || new Set(config.noticeGroups).size !== config.noticeGroups.length)) ||
       (config.scopeOperations !== undefined && (!Array.isArray(config.scopeOperations) || config.scopeOperations.length > scopeOperationNames.length ||
@@ -152,6 +160,10 @@ export function validateConfig(config: QqBotConfig): void {
         !config.proactive.every(scene => ["c2c", "group", "guild", "dm"].includes(scene)) || new Set(config.proactive).size !== config.proactive.length)) ||
       (config.allowedButtonSchemes !== undefined && (!Array.isArray(config.allowedButtonSchemes) || config.allowedButtonSchemes.length > 16 ||
         !config.allowedButtonSchemes.every(isCustomButtonScheme) || new Set(config.allowedButtonSchemes).size !== config.allowedButtonSchemes.length)) ||
+      (config.imageMaxBytes !== undefined && (!Number.isSafeInteger(config.imageMaxBytes) || config.imageMaxBytes < 1024 || config.imageMaxBytes > 64*1024*1024)) ||
+      (config.markdown !== undefined && (!object(config.markdown) || !["raw","template","inline","legacy"].includes(config.markdown.mode) ||
+        config.markdown.mode === "template" && !opaqueId(config.markdown.templateId) ||
+        config.markdown.textKey !== undefined && (typeof config.markdown.textKey !== "string" || !/^[a-zA-Z0-9_]{1,128}$/u.test(config.markdown.textKey)))) ||
       (config.guild !== undefined && !["public", "private", "off"].includes(config.guild)) || !qqBotIntents(config)) {
     throw new Error("QQ 官方 Bot 配置无效。");
   }
@@ -279,7 +291,7 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
   const config = {
     instance: input?.instance, transport: input?.transport, appId: input?.appId, appSecret: input?.appSecret,
     sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, members: input?.members, guildDiscovery: input?.guildDiscovery, userInfo: input?.userInfo, moderationRecall: input?.moderationRecall, noticeGroups: input?.noticeGroups, scopeOperations: input?.scopeOperations, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
-    guild: input?.guild, guildDirect: input?.guildDirect,
+    guild: input?.guild, guildDirect: input?.guildDirect, markdown:input?.markdown, imageMaxBytes:input?.imageMaxBytes, callbackCommands:input?.callbackCommands, urlToQr:input?.urlToQr,
   } as QqBotConfig;
   validateConfig(config);
   return Object.freeze(config);

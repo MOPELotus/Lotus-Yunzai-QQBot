@@ -76,3 +76,6 @@
 `readTargetScope` 和 `listMembersFromTarget` 仅为上述已采用 GET 合同增加严格签名的持久会话定位，不增加官方端点、消息触发或跨域身份推断。子频道权限结果仍由真实提供方位集证明；普通 QQ 群也只可读取已明确登记目标的群目录，没有据此虚构全部已加入群枚举。离线测试覆盖重启、目标篡改、配置关闭、跨域、取消、写入误传以及分页拒绝后保留真实成员前缀。
 
 管理员撤回采用当前官方 [群消息撤回](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages_message_id.delete.html)（2026-11-27 更新）明确的 Bot 管理员可撤普通成员、两分钟及真实事件 `d.id` 合同，及[子频道撤回](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/message/recall.html)（2026-07-21 更新）明确的私域 Bot/管理员范围。当前资源 SHA-256 与时间见 `contracts.json`。这一证据只证明接口合同，未把配置中的 private 当作平台实际授予了权限；公域频道不适用。接线单独验证已观察消息、原生角色及策略签名，保留普通自己回执撤回边界，未知 DELETE 结果不重放。
+
+
+TRSS QQBot 常用消息策略对照固定于 [8aafca2d1db32d97271503b0c1d3265d99312f2e](https://github.com/TimeRainStarSky/Yunzai-QQBot-Plugin/tree/8aafca2d1db32d97271503b0c1d3265d99312f2e)。本次独立实现自动 Markdown 配置、节点展开、频道媒体公共链接回退、已缓存按钮回调进入普通消息入口及频道成员创建私信；复用宿主注入的发布与转换设施，没有复制 TRSS 源码、引入其 SDK 或分发第三方工具。该参考仓本轮未发现 LICENSE 文件或 package.json 许可声明，不据此推定可自由复制。部分行为刻意保留本仓边界：默认普通消息、自动回调显式启用且不信任未知按钮、raw 仅接受本仓类型封装、结果未知不自动重放、平台权限不由配置替代。音频/图片/二维码转换仅验证注入调用与返回合同，未在子仓进行真实图形或账号验收。

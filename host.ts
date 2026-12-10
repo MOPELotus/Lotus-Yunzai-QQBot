@@ -1,3 +1,4 @@
+import {prepareQqBotParts,flattenParts,type QqBotMediaHelpers} from "./outgoing.ts";
 import {createQqBotModerationGrants,type QqBotModerationPolicy,type QqBotModerationPolicyOptions,type QqBotModerationGrant,type QqBotModerationActionOptions,type QqBotModerationReadOptions} from "./moderation-grants.ts";
 import type {QqBotGuildDiscoveryResult} from "./guild-discovery.ts";
 import {createQqBotGuildMuteGrants,type QqBotGuildMuteGrant,type QqBotGuildMuteOptions} from "./guild-mute-grants.ts";
@@ -17,11 +18,13 @@ interface ObservedMessage {
   readonly expires: number;
   readonly receivedAt:number;
   sequence: number;
+  readonly replyEventId?:string;
+  readonly replyMessageId?:string;
 }
 
 export type QqBotInteractionReply = (parts: readonly QqBotOutgoingPart[]) => Promise<QqBotReceipt>;
 
-export interface QqBotDependencies {
+export interface QqBotDependencies extends QqBotMediaHelpers {
   readonly request?: typeof fetch;
   readonly connectWebSocket?: QqBotSocketFactory;
   readonly onInteraction?: (event: QqBotInteraction, signal: AbortSignal, reply: QqBotInteractionReply) => Promise<0 | 1 | 2 | 3 | 4 | 5> | 0 | 1 | 2 | 3 | 4 | 5;
@@ -33,9 +36,10 @@ export interface QqBotDependencies {
 
 /** Installs one explicitly configured QQ Bot account without numeric QQ permission aliases. */
 export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDependencies = {}) {
-  const account = Object.freeze({ ...config, allowedButtonSchemes: config.allowedButtonSchemes && Object.freeze([...config.allowedButtonSchemes]), proactive: config.proactive && Object.freeze([...config.proactive]), noticeGroups: config.noticeGroups && Object.freeze([...config.noticeGroups]), scopeOperations: config.scopeOperations && Object.freeze([...config.scopeOperations]) });
+  const account = Object.freeze({ ...config, markdown:config.markdown&&Object.freeze({...config.markdown}), allowedButtonSchemes: config.allowedButtonSchemes && Object.freeze([...config.allowedButtonSchemes]), proactive: config.proactive && Object.freeze([...config.proactive]), noticeGroups: config.noticeGroups && Object.freeze([...config.noticeGroups]), scopeOperations: config.scopeOperations && Object.freeze([...config.scopeOperations]) });
   validateConfig(account);
   const api = new QqBotApi(account, dependencies.request);
+  const prepare=(conversation:QqBotConversation,parts:readonly QqBotOutgoingPart[],signal:AbortSignal)=>prepareQqBotParts(account,dependencies,conversation,parts,signal);
   const observed = new Map<string, ObservedMessage>();
   const sent = new Map<string, { conversation: QqBotConversation; expires: number; recall?: Promise<QqBotRecallResult> }>();
   const callbacks = new Map<string, { route: QqBotRoute; button: QqBotButton; expires: number; messageId: string }>();
@@ -129,6 +133,16 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     const replyEventId = route && ["c2c","group"].includes(route.conversation.transportKind) ?
       opaqueId(outerEventId) ?? opaqueId("INTERACTION_CREATE:" + eventId) : undefined;
     const permission = known?.button.action.permission ?? {type:"all" as const};
+    if(account.callbackCommands&&actor&&route&&known&&buttonId&&known.expires>Date.now()&&receiver&&
+      permission.type!=="admin"&&permission.type!=="roles"&&!(permission.type==="users"&&!permission.ids?.includes(actor))){
+      const message:QqBotMessage={scope,conversation:route.conversation,actor,messageId:"callback:"+eventId,providerTimestamp:new Date().toISOString(),parts:[{type:"text",text:value}],replyTo:known.messageId};
+      observed.set(key(message,message.messageId),{message,expires:Date.now()+replyLifetime(message.conversation),receivedAt:Date.now(),sequence:0,replyEventId,replyMessageId:known.messageId});
+      if(observed.size>4096)observed.delete(observed.keys().next().value!);
+      const receive=receiver;
+      await api.acknowledgeInteraction(eventId,0,signal);
+      void Promise.resolve().then(()=>{if(!signal.aborted)return receive(message);}).catch(error=>dependencies.onReceiveError?.(error));
+      return;
+    }
     let code: 0 | 1 | 2 | 3 | 4 | 5 = 4;
     if (actor && route && known && buttonId && known.expires > Date.now() && dependencies.onInteraction &&
         !(permission.type === "users" && !permission.ids?.includes(actor))) {
@@ -141,7 +155,8 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
         if (active.aborted || !lifecycle || lifecycle.aborted || known.expires <= Date.now()) return {status:"rejected"};
         if (!replyEventId) return {status:"unsupported"};
         if (replySequence >= replyLimit(route.conversation)) return {status:"rejected"};
-        const content = makeReply(route.conversation,parts,account.allowedButtonSchemes); if (!content) return {status:"unsupported"};
+        const prepared=await prepare(route.conversation,parts,active);
+        const content = makeReply(route.conversation,prepared,account.allowedButtonSchemes); if (!content) return {status:"unsupported"};
         const receipt = await api.replyEvent(route.conversation,replyEventId,++replySequence,content,active);
         rememberReceipt(route,parts,receipt,active,route.conversation);
         return receipt;
@@ -185,7 +200,7 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     if (receipt.status !== "accepted" || !lifecycle || lifecycle.aborted || signal.aborted) return;
     sent.set(key(route, receipt.messageId), { conversation, expires: Date.now() + 120_000 });
     if (sent.size > 4096) sent.delete(sent.keys().next().value!);
-    for (const part of parts) if (part.type === "keyboard" && "rows" in part) {
+    for (const part of flattenParts(parts)) if (part.type === "keyboard" && "rows" in part) {
       for (const row of part.rows) for (const button of row.buttons) if (button.action.type === "callback") {
         callbacks.set(interactionKey(route, button.id, button.action.data), {route,button:structuredClone(button),
           messageId:receipt.messageId,expires:Date.now()+5*60_000});
@@ -193,17 +208,19 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       }
     }
   }
-  async function send(route: QqBotRoute, parts: readonly QqBotOutgoingPart[], signal: AbortSignal): Promise<QqBotReceipt> {
+  async function send(route: QqBotRoute, parts: readonly QqBotOutgoingPart[], signal: AbortSignal, alreadyPrepared=false): Promise<QqBotReceipt> {
     if (!lifecycle || lifecycle.aborted || signal.aborted || !online) return { status: "unknown" };
     if (!route.replyTo) return { status: "unsupported" };
     const known = observed.get(key(route, route.replyTo));
     if (!known || known.expires <= Date.now()) return { status: "rejected" };
     const { conversation, messageId } = known.message;
     if (known.sequence >= replyLimit(conversation)) return { status: "rejected" };
-    const content = makeReply(conversation, parts, account.allowedButtonSchemes);
+    let prepared:QqBotOutgoingPart[];try{prepared=alreadyPrepared?[...parts]:await prepare(conversation,parts,AbortSignal.any([lifecycle,signal]));}catch{return {status:"unsupported"};}
+    const content = makeReply(conversation, prepared, account.allowedButtonSchemes);
     if (!content) return { status: "unsupported" };
-    const receipt = await api.reply(conversation, messageId, ++known.sequence, content,
-      AbortSignal.any([lifecycle, signal]));
+    const active=AbortSignal.any([lifecycle,signal]);
+    if(active.aborted||!online||observed.get(key(route,route.replyTo!))!==known||blockedDestination(conversation)||known.expires<=Date.now()||known.sequence>=replyLimit(conversation))return {status:"rejected"};
+    const receipt = known.replyEventId?await api.replyEvent(conversation,known.replyEventId,++known.sequence,content,active):await api.reply(conversation, known.replyMessageId??messageId, ++known.sequence, content,active);
     rememberReceipt(route, parts, receipt, signal, conversation);
     return receipt;
   }
@@ -378,16 +395,27 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if (!lifecycle || lifecycle.aborted || signal.aborted || !online) return reject();
       const bound=verifiedProactiveTarget(target);if(!bound||blockedDestination(bound.conversation))return reject();
       if (!account.proactive?.includes(bound.conversation.transportKind)) return {status:"unsupported"};
-      const content = makeReply(bound.conversation, parts, account.allowedButtonSchemes);
+      let prepared:QqBotOutgoingPart[];try{prepared=await prepare(bound.conversation,parts,AbortSignal.any([lifecycle,signal]));}catch{return {status:"unsupported"};}
+      const content = makeReply(bound.conversation, prepared, account.allowedButtonSchemes);
       if (!content) return {status:"unsupported"};
       const active = AbortSignal.any([lifecycle,signal]);
+      if(active.aborted||!online||blockedDestination(bound.conversation))return reject();
       const receipt = await api.proactive(bound.conversation, content, active);
       rememberReceipt(bound,parts,receipt,active,bound.conversation);
       return receipt;
     },
-    send,
+    async openGuildDirect(route:QqBotRoute,memberId:string,signal:AbortSignal):Promise<QqBotProactiveTarget|undefined>{
+      if(!account.guildDirect||!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo)return;
+      const known=observed.get(key(route,route.replyTo));
+      if(!known||known.expires<=Date.now()||known.message.conversation.transportKind!=="guild"||blockedDestination(known.message.conversation))return;
+      const conversation=await api.createDirectSession(known.message.conversation.parentId,memberId,AbortSignal.any([lifecycle,signal]));
+      if(!conversation)return;
+      const scope=known.message.scope,proof=proactiveKey({scope,conversation});
+      if(proof)return {scope,conversation,token:signTarget(proof)};
+    },
+    send:(route:QqBotRoute,parts:readonly QqBotOutgoingPart[],signal:AbortSignal)=>send(route,parts,signal),
     async sendMany(route: QqBotRoute, messages: readonly (readonly QqBotOutgoingPart[])[], signal: AbortSignal): Promise<QqBotBatchReceipt> {
-      const total = Array.isArray(messages) ? messages.length : 0;
+      let total = Array.isArray(messages) ? messages.length : 0;
       const receipts: QqBotReceipt[] = [];
       let completed = 0;
       const result = (status: QqBotBatchReceipt["status"]): QqBotBatchReceipt => ({ status, receipts, completed, remaining: total - receipts.length });
@@ -396,13 +424,28 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       const known = observed.get(key(route, route.replyTo));
       if (!known || known.expires <= Date.now()) return result("rejected");
       let bytes = 0;
+      try{for(const parts of messages)for(const part of flattenParts(parts))if("bytes" in part){
+        if(!(part.bytes instanceof Uint8Array))return result("unsupported");bytes+=part.bytes.byteLength;
+        if(bytes>mediaByteLimit)return result("unsupported");
+      }}catch{return result("unsupported");}
+      bytes=0;
+      const preparedMessages:QqBotOutgoingPart[][]=[];
       for (const parts of messages) {
-        if (!Array.isArray(parts) || !parts.length || parts.length > 128 || !makeReply(known.message.conversation, parts, account.allowedButtonSchemes)) return result("unsupported");
-        for (const part of parts) if ("bytes" in part) bytes += part.bytes.byteLength;
+        if (!Array.isArray(parts) || !parts.length || parts.length > 128) return result("unsupported");
+        let prepared:QqBotOutgoingPart[];
+        try{prepared=await prepare(known.message.conversation,parts,AbortSignal.any([lifecycle,signal]));}catch{return result("unsupported");}
+        let segment:QqBotOutgoingPart[]=[];let hasMedia=false;
+        for(const part of prepared){
+          if("bytes" in part){bytes+=part.bytes.byteLength;if(hasMedia){preparedMessages.push(segment);segment=[];}hasMedia=true;}
+          segment.push(part);
+        }
+        if(segment.length)preparedMessages.push(segment);
         if (bytes > mediaByteLimit) return result("unsupported");
       }
+      if(!preparedMessages.length||preparedMessages.length>100||preparedMessages.some(parts=>!makeReply(known.message.conversation,parts,account.allowedButtonSchemes)))return result("unsupported");
+      total=preparedMessages.length;
       const active = AbortSignal.any([lifecycle, signal]);
-      for (const parts of messages) {
+      for (const parts of preparedMessages) {
         if (active.aborted || known.expires <= Date.now() || known.sequence >= replyLimit(known.message.conversation)) return result(completed ? "partial" : "rejected");
         // Official channel API is limited to five messages per second. This batch stays below that ceiling.
         if (completed && known.message.conversation.transportKind === "guild") {
@@ -413,7 +456,7 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
           });
           if (active.aborted) return result("partial");
         }
-        const receipt = await send(route, parts, active);
+        const receipt = await send(route, parts, active,true);
         receipts.push(receipt);
         if (receipt.status !== "accepted") return result(receipt.status === "unknown" ? "unknown" : completed ? "partial" : receipt.status);
         completed++;

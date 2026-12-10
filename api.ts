@@ -1,3 +1,4 @@
+import {flattenParts} from "./outgoing.ts";
 import {readJoinedGuilds,type QqBotGuildDiscoveryResult} from "./guild-discovery.ts";
 import {runScopeOperation,type QqBotScopeOperation,type QqBotScopeOperationResult} from "./scope-operations.ts";
 import {readQqBotMembers,type QqBotMemberListResult} from "./members.ts";
@@ -18,7 +19,7 @@ const auditCodes = new Set([304023, 304024]);
 type WireBody = Readonly<Record<string, unknown>> | FormData;
 export interface ReplyMedia { readonly bytes: Uint8Array; readonly mime: string; readonly kind: "image" | "audio" | "video" | "file"; readonly name: string }
 export type ReplyContent = { readonly text: string; readonly image?: { readonly bytes: Uint8Array; readonly mime: string };
-  readonly media?: ReplyMedia; readonly card?: WireLinkCard; readonly markdown?: WireMarkdown; readonly keyboard?: WireKeyboard };
+  readonly media?: ReplyMedia; readonly card?: WireLinkCard; readonly markdown?: WireMarkdown; readonly keyboard?: WireKeyboard; readonly ark?:Readonly<Record<string,unknown>>;readonly embed?:Readonly<Record<string,unknown>> };
 
 export function gatewayLocation(value: unknown, useSandbox = false): URL | undefined {
   const raw = opaqueId(value);
@@ -64,10 +65,24 @@ function fileName(name: unknown) {
   return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\\p{Cc}]/u.test(name) && name !== "." && name !== "..";
 }
 export function makeReply(conversation: QqBotConversation, parts: readonly QqBotOutgoingPart[], allowedButtonSchemes: readonly string[] = []): ReplyContent | undefined {
-  let text = ""; let media: ReplyMedia | undefined; let md: WireMarkdown | undefined; let keys: WireKeyboard | undefined; let card: WireLinkCard | undefined;
+  let text = ""; let media: ReplyMedia | undefined; let md: WireMarkdown | undefined; let keys: WireKeyboard | undefined; let card: WireLinkCard | undefined; let special:{ark?:Readonly<Record<string,unknown>>;embed?:Readonly<Record<string,unknown>>}={};
   const guild = conversation.transportKind === "guild" || conversation.transportKind === "dm";
-  for (const part of parts) {
+  let flat:QqBotOutgoingPart[];try{flat=flattenParts(parts);}catch{return;}
+  for (const part of flat) {
     switch (part.type) {
+      case "face":
+        if(!guild||!/^\d{1,10}$/u.test(part.id))return;
+        text+="<emoji:"+part.id+">";break;
+      case "ark":case "embed": {
+        if(!guild||special.ark||special.embed||!object(part.data))return;
+        const allowed=part.type==="ark"?["template_id","kv"]:["title","prompt","thumbnail","fields"];
+        if(Object.keys(part.data).some(key=>!allowed.includes(key)))return;
+        let json:string;try{json=JSON.stringify(part.data);}catch{return;}
+        if(json.length>16384||json.includes("\\u0000"))return;
+        if(part.type==="ark"&&(!Number.isSafeInteger(part.data.template_id)||!Array.isArray(part.data.kv)))return;
+        if(part.type==="embed"&&(typeof part.data.title!=="string"||part.data.title.length>256))return;
+        special={...special,[part.type]:JSON.parse(json)};break;
+      }
       case "text":
         if (typeof part.text !== "string") return;
         text += guild || conversation.transportKind === "group" ? part.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
@@ -99,9 +114,10 @@ export function makeReply(conversation: QqBotConversation, parts: readonly QqBot
       default: return;
     }
   }
-  if (text.length > 2_000 || (!text.trim() && !media && !md && !card) || media && (md || keys || card) || keys && !md || md && text.trim() || card && (md || text.trim())) return;
+  if (text.length > 2_000 || (!text.trim() && !media && !md && !card && !special.ark && !special.embed) || media && (md || keys || card) || keys && !md || md && text.trim() || card && (md || text.trim())) return;
+  if((special.ark||special.embed)&&(media||md||keys||card))return;
   if (media?.kind === "image") return { text, image: { bytes: media.bytes, mime: media.mime } };
-  return { text, image: undefined, ...(media && { media }), ...(card && { card }), ...(md && { markdown: md }), ...(keys && { keyboard: keys }) };
+  return { text, image: undefined, ...special, ...(media && { media }), ...(card && { card }), ...(md && { markdown: md }), ...(keys && { keyboard: keys }) };
 }
 
 type ApiReply = { readonly status: number; readonly body: unknown };
@@ -278,6 +294,13 @@ export class QqBotApi {
     }catch(error){return {status:signal.aborted||error instanceof QqBotApiError&&error.kind==="authentication"?"rejected":"unknown"};}
   }
 
+  async createDirectSession(guildId:string,memberId:string,signal:AbortSignal):Promise<QqBotConversation|undefined>{
+    if(!opaqueId(guildId)||!opaqueId(memberId)||signal.aborted)return;
+    const result=await this.#open("/users/@me/dms","POST",signal,{recipient_id:memberId,source_guild_id:guildId});
+    const body=object(result.body),id=opaqueId(body?.guild_id),channel=opaqueId(body?.channel_id);
+    if(result.status>=200&&result.status<300&&id&&channel)return {kind:"private",transportKind:"dm",id,parentId:guildId};
+  }
+
   async readActorProfile(actorId:string,signal:AbortSignal):Promise<QqBotReadActorProfileResult>{
     if(!opaqueId(actorId))return {status:"rejected",failure:{reason:"permission"}};
     try{
@@ -375,7 +398,7 @@ export class QqBotApi {
         if (content.text) body.set("content", content.text);
         body.set("file_image", new Blob([new Uint8Array(media.bytes)], { type: media.mime }), media.name);
       } else if (media || content.card) return { status: "unsupported" };
-      else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }) } : { content: content.text }), ...(trigger !== undefined && {msg_id: trigger}) };
+      else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }) } : { content: content.text,...(content.ark&&{ark:content.ark}),...(content.embed&&{embed:content.embed}) }), ...(trigger !== undefined && {msg_id: trigger}) };
       stage = "send";
       const result = await this.#open(path, "POST", signal, body);
       const receipt = sendReceipt(result.status, result.body);

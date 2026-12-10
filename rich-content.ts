@@ -7,7 +7,7 @@ export interface WireMarkdown { readonly content?: string; readonly custom_templ
 export interface WireLinkCard { readonly type: "tuwen"; readonly content: {
   readonly title: string; readonly description: string; readonly url: string; readonly pic_url: string;
 } }
-function cardUrl(input: unknown): string | undefined {
+export function cardUrl(input: unknown): string | undefined {
   if (typeof input !== "string" || input.length > 1024 || input.trim() !== input || /[\p{Cc}\p{Cf}]/u.test(input)) return;
   const url = URL.parse(input);
   if (!url || url.protocol !== "https:" || url.username || url.password || url.port || url.href.length > 1024 || !url.hostname.includes(".") ||
