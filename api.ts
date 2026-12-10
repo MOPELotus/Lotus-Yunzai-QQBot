@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { markdown, keyboard, type WireMarkdown, type WireKeyboard } from "./rich-content.ts";
 import { opaqueId, object, pathFor, type QqBotConfig, type QqBotConversation,
-  type QqBotOutgoingPart, type QqBotReceipt, type QqBotRecallResult } from "./protocol.ts";
+  type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveReceipt, type QqBotDeliveryFailure, type QqBotRecallResult } from "./protocol.ts";
 
 const tokenUrl = "https://bots.qq.com/app/getAppAccessToken";
 const production = "api.sgroup.qq.com";
@@ -27,7 +27,7 @@ export function gatewayLocation(value: unknown, useSandbox = false): URL | undef
 export function sendReceipt(status: number, payload: unknown): QqBotReceipt {
   if (status === 408 || status >= 500) return { status: "unknown" };
   const body = object(payload);
-  const code = Number(body?.code);
+  const code = Number(body?.code ?? body?.err_code);
   if (auditCodes.has(code)) return { status: "unknown" };
   if (status >= 400 || (Number.isFinite(code) && code !== 0)) return { status: "rejected" };
   const messageId = opaqueId(body?.id);
@@ -92,7 +92,7 @@ export function makeReply(conversation: QqBotConversation, parts: readonly QqBot
 
 type ApiReply = { readonly status: number; readonly body: unknown };
 export class QqBotApiError extends Error {
-  constructor(readonly kind: "authentication" | "unavailable" | "protocol") {
+  constructor(readonly kind: "authentication" | "unavailable" | "protocol", readonly httpStatus?: number, readonly stage?: QqBotDeliveryFailure["stage"]) {
     super({ authentication: "QQ 官方 Bot 鉴权失败。", unavailable: "QQ 官方 Bot 接口暂未响应。",
       protocol: "QQ 官方 Bot 返回了无法识别的响应。" }[kind]);
   }
@@ -129,12 +129,15 @@ export class QqBotApi {
       const data = object(body);
       const token = opaqueId(data?.access_token);
       const seconds = Number(data?.expires_in);
-      if (status >= 500 || status === 429) throw new QqBotApiError("unavailable");
+      if (status >= 500 || status === 429) throw new QqBotApiError("unavailable", status, "authentication");
       if (status < 200 || status >= 300 || !token || !Number.isFinite(seconds) || seconds <= 0) {
-        throw new QqBotApiError("authentication");
+        throw new QqBotApiError("authentication", status, "authentication");
       }
       this.#cache = { token, expires: Date.now() + seconds * 1000 };
       return token;
+    }).catch(error => {
+      if (error instanceof QqBotApiError) throw error;
+      throw new QqBotApiError("unavailable", undefined, "authentication");
     }).finally(() => { if (this.#refresh === refresh) this.#refresh = undefined; });
     this.#refresh = refresh;
     return refresh;
@@ -224,35 +227,63 @@ export class QqBotApi {
     } catch { return "unknown"; }
   }
 
+  async proactive(conversation: QqBotConversation, content: ReplyContent, signal: AbortSignal): Promise<QqBotProactiveReceipt> {
+    return this.#message(conversation, undefined, undefined, content, signal, true);
+  }
+
   async reply(conversation: QqBotConversation, trigger: string, sequence: number, content: ReplyContent,
     signal: AbortSignal): Promise<QqBotReceipt> {
+    return this.#message(conversation, trigger, sequence, content, signal, false);
+  }
+
+  async #message(conversation: QqBotConversation, trigger: string | undefined, sequence: number | undefined, content: ReplyContent,
+    signal: AbortSignal, diagnose: boolean): Promise<QqBotProactiveReceipt> {
     const path = pathFor(conversation);
     const v2 = conversation.transportKind === "c2c" || conversation.transportKind === "group";
     const media = content.media ?? (content.image ? { ...content.image, kind: "image" as const, name: "image." + (content.image.mime === "image/png" ? "png" : "jpg") } : undefined);
     let body: WireBody;
+    let stage: QqBotDeliveryFailure["stage"] = "send";
+    const failure = (status: number, payload: unknown): QqBotDeliveryFailure => {
+      const data = object(payload); const rawCode = Number(data?.code ?? data?.err_code);
+      const code = Number.isSafeInteger(rawCode) && rawCode >= 0 ? rawCode : undefined;
+      const reason = status === 429 || [22009, 40034100, 40034122].includes(code ?? -1) ? "rate-limit" : status === 401 ? "authentication"
+        : status === 403 || [304004, 304036, 304064, 40034105, 40034127, 40054013].includes(code ?? -1) ? "permission"
+        : auditCodes.has(code ?? -1) ? "pending-audit" : status >= 500 ? "server" : status === 408 ? "network" : "protocol";
+      return { stage, reason, httpStatus: status, ...(code !== undefined && {code}) };
+    };
     try {
       if (v2) {
         if (media) {
+          stage = "upload";
           const uploaded = await this.#upload(conversation, media, signal);
           const rawFile = object(uploaded.body)?.file_info;
           const file = typeof rawFile === "string" && rawFile.length > 0 && rawFile.length <= 65_536 && !/[\p{Cc}]/u.test(rawFile) ? rawFile : undefined;
           const code = Number(object(uploaded.body)?.code);
           if (uploaded.status < 200 || uploaded.status >= 300 || !file || Number.isFinite(code) && code !== 0) {
-            return { status: uploaded.status >= 500 || uploaded.status === 408 ? "unknown" : "rejected" };
+            return { status: uploaded.status >= 500 || uploaded.status === 408 ? "unknown" : "rejected",
+              ...(diagnose && { failure: failure(uploaded.status, uploaded.body) }) };
           }
-          body = { content: content.text || " ", msg_type: 7, media: { file_info: file }, msg_id: trigger, msg_seq: sequence };
+          body = { content: content.text || " ", msg_type: 7, media: { file_info: file }, ...(trigger !== undefined && {msg_id: trigger, msg_seq: sequence}) };
         } else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }), msg_type: 2 } : { content: content.text, msg_type: 0 }),
-          msg_id: trigger, msg_seq: sequence };
+          ...(trigger !== undefined && {msg_id: trigger, msg_seq: sequence}) };
       } else if (media?.kind === "image") {
-        body = new FormData(); body.set("msg_id", trigger);
+        body = new FormData(); if (trigger !== undefined) body.set("msg_id", trigger);
         if (content.text) body.set("content", content.text);
         body.set("file_image", new Blob([new Uint8Array(media.bytes)], { type: media.mime }), media.name);
       } else if (media) return { status: "unsupported" };
-      else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }) } : { content: content.text }), msg_id: trigger };
+      else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }) } : { content: content.text }), ...(trigger !== undefined && {msg_id: trigger}) };
+      stage = "send";
       const result = await this.#open(path, "POST", signal, body);
-      return sendReceipt(result.status, result.body);
+      const receipt = sendReceipt(result.status, result.body);
+      return { ...receipt, ...(diagnose && receipt.status !== "accepted" && { failure: failure(result.status, result.body) }) };
     } catch (error) {
-      return { status: error instanceof QqBotApiError && error.kind === "authentication" ? "rejected" : "unknown" };
+      const auth = error instanceof QqBotApiError && error.kind === "authentication";
+      const rate = error instanceof QqBotApiError && error.httpStatus === 429;
+      const diagnostic: QqBotDeliveryFailure = { stage: error instanceof QqBotApiError && error.stage ? error.stage : stage,
+        reason: signal.aborted ? "cancelled" : auth ? "authentication" : rate ? "rate-limit" : error instanceof QqBotApiError && error.kind === "protocol" ? "protocol"
+          : error instanceof QqBotApiError && (error.httpStatus ?? 0) >= 500 ? "server" : "network",
+        ...(error instanceof QqBotApiError && error.httpStatus !== undefined && {httpStatus:error.httpStatus}) };
+      return { status: auth || rate ? "rejected" : "unknown", ...(diagnose && {failure:diagnostic}) };
     }
   }
 }

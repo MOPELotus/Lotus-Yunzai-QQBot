@@ -1,7 +1,8 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { makeReply, QqBotApi, mediaByteLimit } from "./api.ts";
 import { runQqBotGateway, type QqBotSocketFactory } from "./gateway.ts";
 import { opaqueId, object, messageRouteKey, parseQqBotMessage, qqBotIntents, replyLifetime, replyLimit, validateConfig,
-  type QqBotConfig, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
+  type QqBotConfig, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
 
 import { createQqBotWebhook } from "./webhook.ts";
 
@@ -20,7 +21,7 @@ export interface QqBotDependencies {
 
 /** Installs one explicitly configured QQ Bot account without numeric QQ permission aliases. */
 export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDependencies = {}) {
-  const account = Object.freeze({ ...config, allowedButtonSchemes: config.allowedButtonSchemes && Object.freeze([...config.allowedButtonSchemes]) });
+  const account = Object.freeze({ ...config, allowedButtonSchemes: config.allowedButtonSchemes && Object.freeze([...config.allowedButtonSchemes]), proactive: config.proactive && Object.freeze([...config.proactive]) });
   validateConfig(account);
   const api = new QqBotApi(account, dependencies.request);
   const observed = new Map<string, ObservedMessage>();
@@ -95,6 +96,31 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     }
     if (!signal.aborted) await api.acknowledgeInteraction(eventId, code, signal);
   }
+  function proactiveKey(target: Pick<QqBotProactiveTarget, "scope" | "conversation">): string | undefined {
+    const scope = object(target?.scope), conversation = object(target?.conversation);
+    if (!scope || !conversation || scope.adapter !== "qqbot" || scope.platform !== "qq" || scope.instance !== account.instance || scope.account !== account.appId ||
+        !opaqueId(conversation.id)) return;
+    const scene = conversation.transportKind;
+    if (scene === "group" && conversation.kind !== "group" || scene === "guild" && conversation.kind !== "channel" ||
+        ["c2c", "dm"].includes(String(scene)) && conversation.kind !== "private" || !["c2c", "group", "guild", "dm"].includes(String(scene))) return;
+    if (scene === "guild" && !opaqueId(conversation.parentId) || conversation.parentId !== undefined && !opaqueId(conversation.parentId) ||
+        ["c2c", "group"].includes(String(scene)) && conversation.parentId !== undefined) return;
+    return JSON.stringify(["lotus-qqbot-notification-v1",scope.adapter,scope.platform,scope.instance,scope.account,
+      conversation.kind,scene,conversation.id,conversation.parentId??null]);
+  }
+  const signTarget = (key: string) => createHmac("sha256", account.appSecret).update(key).digest("base64url");
+  function rememberReceipt(route: QqBotRoute, parts: readonly QqBotOutgoingPart[], receipt: QqBotReceipt, signal: AbortSignal, conversation: QqBotConversation) {
+    if (receipt.status !== "accepted" || !lifecycle || lifecycle.aborted || signal.aborted) return;
+    sent.set(key(route, receipt.messageId), { conversation, expires: Date.now() + 120_000 });
+    if (sent.size > 4096) sent.delete(sent.keys().next().value!);
+    for (const part of parts) if (part.type === "keyboard" && "rows" in part) {
+      for (const row of part.rows) for (const button of row.buttons) if (button.action.type === "callback") {
+        callbacks.set(interactionKey(route, button.id, button.action.data), {route,button:structuredClone(button),
+          messageId:receipt.messageId,expires:Date.now()+5*60_000});
+        if (callbacks.size>2048) callbacks.delete(callbacks.keys().next().value!);
+      }
+    }
+  }
   async function send(route: QqBotRoute, parts: readonly QqBotOutgoingPart[], signal: AbortSignal): Promise<QqBotReceipt> {
     if (!lifecycle || lifecycle.aborted || signal.aborted || !online) return { status: "unknown" };
     if (!route.replyTo) return { status: "unsupported" };
@@ -106,17 +132,7 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     if (!content) return { status: "unsupported" };
     const receipt = await api.reply(conversation, messageId, ++known.sequence, content,
       AbortSignal.any([lifecycle, signal]));
-    if (receipt.status === "accepted" && lifecycle && !lifecycle.aborted && !signal.aborted) {
-      sent.set(key(route, receipt.messageId), { conversation, expires: Date.now() + 120_000 });
-      if (sent.size > 4096) sent.delete(sent.keys().next().value!);
-      for (const part of parts) if (part.type === "keyboard" && "rows" in part) {
-        for (const row of part.rows) for (const button of row.buttons) if (button.action.type === "callback") {
-          callbacks.set(interactionKey(route, button.id, button.action.data), {route,button:structuredClone(button),
-            messageId:receipt.messageId,expires:Date.now()+5*60_000});
-          if (callbacks.size>2048) callbacks.delete(callbacks.keys().next().value!);
-        }
-      }
-    }
+    rememberReceipt(route, parts, receipt, signal, conversation);
     return receipt;
   }
   const webhook = createQqBotWebhook(account.appId, account.appSecret, dispatch);
@@ -151,6 +167,31 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
         sent.clear();
         callbacks.clear(); interactions.clear();
       }
+    },
+    /** Call only from the host's explicit subscription flow, never merely because a message arrived. */
+    createProactiveTarget(route: QqBotRoute): QqBotProactiveTarget | undefined {
+      if (!lifecycle || lifecycle.aborted || !online || !route.replyTo) return;
+      const known = observed.get(key(route, route.replyTo));
+      if (!known || known.expires <= Date.now() || !account.proactive?.includes(known.message.conversation.transportKind)) return;
+      const scope = Object.freeze({...known.message.scope}), conversation = Object.freeze({...known.message.conversation});
+      const proof = proactiveKey({scope,conversation}); if (!proof) return;
+      return Object.freeze({scope,conversation,token:signTarget(proof)});
+    },
+    async sendProactive(target: QqBotProactiveTarget, parts: readonly QqBotOutgoingPart[], signal: AbortSignal): Promise<QqBotProactiveReceipt> {
+      const reject = (): QqBotProactiveReceipt => ({status:"rejected",failure:{stage:"authorization",reason:"permission"}});
+      if (!lifecycle || lifecycle.aborted || signal.aborted || !online) return reject();
+      if (!object(target) || !object(target.scope) || !object(target.conversation)) return reject();
+      const bound: QqBotProactiveTarget = {scope:{...target.scope},conversation:{...target.conversation},token:target.token};
+      const proof = proactiveKey(bound);
+      if (!proof || typeof bound.token !== "string" || !/^[A-Za-z0-9_-]{43}$/u.test(bound.token) ||
+          !timingSafeEqual(Buffer.from(bound.token),Buffer.from(signTarget(proof)))) return reject();
+      if (!account.proactive?.includes(bound.conversation.transportKind)) return {status:"unsupported"};
+      const content = makeReply(bound.conversation, parts, account.allowedButtonSchemes);
+      if (!content) return {status:"unsupported"};
+      const active = AbortSignal.any([lifecycle,signal]);
+      const receipt = await api.proactive(bound.conversation, content, active);
+      rememberReceipt(bound,parts,receipt,active,bound.conversation);
+      return receipt;
     },
     send,
     async sendMany(route: QqBotRoute, messages: readonly (readonly QqBotOutgoingPart[])[], signal: AbortSignal): Promise<QqBotBatchReceipt> {

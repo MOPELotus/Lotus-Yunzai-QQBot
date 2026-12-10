@@ -9,7 +9,7 @@ Lotus-Yunzai · QQBot 协议适配器。使用 Bun 与 TypeScript 接入 QQ 开�
 - 接收：WebSocket 网关或 Webhook，保留 AppID、OpenID、频道及消息的字符串标识，按实例隔离。
 - 鉴权与生命周期：AppID + AppSecret 换取访问令牌、令牌缓存、WebSocket 心跳及会话恢复、取消和退出；明确的鉴权拒绝可刷新令牌，不重发结果未知的消息。
 - Webhook：核对 `X-Bot-Appid`，以 Ed25519 验证时间戳和原始请求体，限制时间偏差为五分钟、请求体为 512KB；提供回调地址验证与事件回执。
-- 回复：四种会话的文字、PNG/JPEG 图片、Markdown 和模板或自定义按钮；群聊及单聊还提供音频、MP4 视频和文件的二进制上传机制。仅回复本实例已观察到且未过期的消息；单聊每条触发消息最多四次回复，群聊默认最多五次，两者有效期均为 60 分钟。
+- 回复：四种会话的文字、PNG/JPEG 图片、Markdown 和模板或自定义按钮；群聊及单聊还提供音频、MP4 视频和文件的二进制上传机制。被动回复仅使用本实例已观察到且未过期的消息；单聊每条触发消息最多四次回复，群聊默认最多五次，两者有效期均为 60 分钟。
 - 群聊提及保留成员 OpenID，按官方内嵌标签发送并转义属性。指令按钮可设置 `anchor: 1` 唤起选图器，仅允许单聊，需手机 QQ 8983 及以上；该字段按官方规则优先于 `enter`，未经客户端实测。
 - 媒体来源仅接收宿主传入的字节，不读取任意路径或远程 URL。单条回复最多一个媒体；本地限制为 64MiB，超过 5MiB 使用准备、分片上传及完成接口；这些数值是本实现的限制。分片存储请求不携带 Bot 访问令牌。
 - 批量：`sendMany` 顺序发送多条普通消息，不冒充平台原生合并转发。先检查全部格式，每批最多 100 条、媒体合计 64MiB；频道批量间隔 250ms。群聊/单聊与普通发送共用每条触发消息的被动回复额度（群聊五次、单聊四次），超额明确返回部分完成及剩余数量。
@@ -42,13 +42,23 @@ const response = await gateway.handleWebhook(request);
 // 退出：abortController.abort(); await running;
 ```
 
-配置字段：`instance`、`appId`、`appSecret` 为必填；`transport` 为 `ws`（默认）或 `webhook`；可选 `sandbox`、`groupAndPrivate`、`guild`（`public` / `private` / `off`）、`guildDirect`、`interactions`（默认关闭）和 `allowedButtonSchemes`（默认空数组）。WebSocket 与 Webhook 应按官方平台为应用开放的接入方式选择；Webhook 的公网 HTTPS 地址、反向代理和实例路径由宿主管理。
+配置字段：`instance`、`appId`、`appSecret` 为必填；`transport` 为 `ws`（默认）或 `webhook`；可选 `sandbox`、`groupAndPrivate`、`guild`（`public` / `private` / `off`）、`guildDirect`、`interactions`（默认关闭）、`allowedButtonSchemes` 和 `proactive`（均默认空数组）。WebSocket 与 Webhook 应按官方平台为应用开放的接入方式选择；Webhook 的公网 HTTPS 地址、反向代理和实例路径由宿主管理。
 
 Webhook 必须保留原始请求体，不能先解析再重新序列化。无签名的地址验证只接受有界的字母、数字、下划线及连字符 token；普通事件必须有有效签名。实际回调仍需官方平台验证。
 
 `createQqBotGateway` 可选依赖参数支持注入 `request`、`connectWebSocket`、`onReceiveError` 和 `onInteraction`，供离线验证与宿主诊断使用。诊断不应记录凭据或完整事件内容。
 
 `sendMany` 返回 `{ status, receipts, completed, remaining }`。`receipts` 按顺序保留各条实际回执，`completed` 仅统计已确认成功；`remaining` 仅表示未尝试项，不含最终失败或结果未知的那一次尝试。`status` 为 `complete`、`partial`、`rejected`、`unsupported` 或 `unknown`；遇到非成功回执立即停止，不重发未知结果。宿主应分别展示已完成和未完成项，继续发送需要新的有效用户触发，不能在原触发额度耗尽后静默推送。
+
+## 显式订阅后的主动投递
+
+当前官网已提供四种会话的主动消息合同。配置 `proactive: ["c2c", "group"]` 等明确选择场景；默认关闭，不因被动回复失败自动改为主动发送。开关仅是本地许可，真实应用仍需拥有官方主动消息权限，用户也可在 QQ 客户端拒收。
+
+宿主应在用户显式订阅时，用该条有效入站消息的原始路由调用 `gateway.createProactiveTarget(route)`。没有观察到、过期或跨应用/实例的路由不能登记。返回的 `{scope, conversation, token}` 绑定精确范围，可在宿主私有订阅记录中持久化，重启后交给 `gateway.sendProactive(target, parts, signal)`；不能将 token 放入日志、帮助消息或 Git。取消订阅后宿主应停止使用并删除对应目标；切换应用密钥会使已有签名失效。
+
+主动投递不填充伪造的 `msg_id`、`event_id` 或合并消息 ID，成功时保留官方实际回执。失败可附 `failure: {stage, reason, httpStatus?, code?}`，区分授权、鉴权、上传、发送、限频、待审核及网络结果未知；结果未知不自动重发。`is_wakeup` 为另一种单聊互动召回合同，本实现不把它当权限失败后的自动兜底。
+
+当前官网列出的普通主动消息限制为：单聊及群聊每个关系每日最多 1000 条，单关系每分钟 20 条；未认证应用还受 Bot 每分钟 30 条限制。频道沿用默认每日每子频道 20 条、最多两个子频道，频道私信每日每用户两条、全 Bot 200 条。额度、拒收及权限以平台响应为准，本地签名不绕过任何限额。频道发送合同还注明 WebSocket 在线条件，Webhook 模式下的真实可用性仍待获批应用验收。
 
 ## 开发验证
 

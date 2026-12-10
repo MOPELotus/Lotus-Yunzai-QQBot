@@ -1,3 +1,3 @@
 export { createQqBotGateway, type QqBotDependencies } from "./host.ts";
 export { parseQqBotConfig, decodeQqBotLegacyConfig, qqBotIntents,
-  type QqBotConfig, type QqBotLegacyConfig, type QqBotMessage, type QqBotReceipt, type QqBotBatchReceipt, type QqBotOutgoingPart, type QqBotRecallResult, type QqBotMarkdownPart, type QqBotKeyboardPart, type QqBotInteraction, type QqBotButton } from "./protocol.ts";
+  type QqBotConfig, type QqBotLegacyConfig, type QqBotMessage, type QqBotReceipt, type QqBotBatchReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotDeliveryFailure, type QqBotOutgoingPart, type QqBotRecallResult, type QqBotMarkdownPart, type QqBotKeyboardPart, type QqBotInteraction, type QqBotButton } from "./protocol.ts";

@@ -8,6 +8,7 @@ export interface QqBotConfig {
   readonly groupAndPrivate?: boolean;
   readonly interactions?: boolean;
   readonly allowedButtonSchemes?: readonly string[];
+  readonly proactive?: readonly QqBotConversation["transportKind"][];
   readonly guild?: "public" | "private" | "off";
   readonly guildDirect?: boolean;
 }
@@ -77,6 +78,20 @@ export interface QqBotRoute {
 export type QqBotReceipt = { readonly status: "accepted"; readonly messageId: string; readonly timestamp?: string | number } |
   { readonly status: "rejected" | "unsupported" | "unknown" };
 
+export interface QqBotProactiveTarget {
+  readonly scope: QqBotScope;
+  readonly conversation: QqBotConversation;
+  /** A local consent capability, bound to this application, instance and conversation. */
+  readonly token: string;
+}
+export interface QqBotDeliveryFailure {
+  readonly stage: "authorization" | "authentication" | "upload" | "send";
+  readonly reason: "permission" | "authentication" | "rate-limit" | "network" | "server" | "protocol" | "cancelled" | "pending-audit" | "unknown";
+  readonly httpStatus?: number;
+  readonly code?: number;
+}
+export type QqBotProactiveReceipt = QqBotReceipt & { readonly failure?: QqBotDeliveryFailure };
+
 export interface QqBotBatchReceipt {
   readonly status: "complete" | "partial" | "rejected" | "unknown" | "unsupported";
   /** In order, including any final non-accepted attempt. IDs always belong to real individual receipts. */
@@ -109,6 +124,8 @@ export function validateConfig(config: QqBotConfig): void {
       !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
       (config.transport !== undefined && config.transport !== "ws" && config.transport !== "webhook") ||
       [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions].some(value => value !== undefined && typeof value !== "boolean") ||
+      (config.proactive !== undefined && (!Array.isArray(config.proactive) || config.proactive.length > 4 ||
+        !config.proactive.every(scene => ["c2c", "group", "guild", "dm"].includes(scene)) || new Set(config.proactive).size !== config.proactive.length)) ||
       (config.allowedButtonSchemes !== undefined && (!Array.isArray(config.allowedButtonSchemes) || config.allowedButtonSchemes.length > 16 ||
         !config.allowedButtonSchemes.every(isCustomButtonScheme) || new Set(config.allowedButtonSchemes).size !== config.allowedButtonSchemes.length)) ||
       (config.guild !== undefined && !["public", "private", "off"].includes(config.guild)) || !qqBotIntents(config)) {
@@ -236,7 +253,7 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
   const input = object(value);
   const config = {
     instance: input?.instance, transport: input?.transport, appId: input?.appId, appSecret: input?.appSecret,
-    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, allowedButtonSchemes: input?.allowedButtonSchemes,
+    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
     guild: input?.guild, guildDirect: input?.guildDirect,
   } as QqBotConfig;
   validateConfig(config);
