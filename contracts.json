@@ -446,6 +446,16 @@
       "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/c2c_message_create.html",
       "sha256": "8dce84474a2cdc2a2bfa743a2847d0d51178c040616cdfc193e65e02b68da2ad",
       "fetchedAt": "2026-12-10T12:48:35.672570+00:00"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/users_me_guilds.get.html",
+      "fetchedAt": "2026-12-10T13:57:30.512822+00:00",
+      "sha256": "6923bd18da9d081ea557906f48d3c33dd2fc774f3dc5d23664ae4cb98ed2a2c7"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/channel_permissions/model.html",
+      "fetchedAt": "2026-12-10T13:57:30.896451+00:00",
+      "sha256": "3d310e38fb43518e8c32f5c20c2b1a15090c4c60606e149f6d4e06fc2a9efe6e"
     }
   ],
   "notes": [

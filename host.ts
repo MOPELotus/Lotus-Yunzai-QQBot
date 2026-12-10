@@ -1,3 +1,4 @@
+import type {QqBotGuildDiscoveryResult} from "./guild-discovery.ts";
 import {createQqBotGuildMuteGrants,type QqBotGuildMuteGrant,type QqBotGuildMuteOptions} from "./guild-mute-grants.ts";
 import {parseQqBotNotice,noticeGroup,isQqBotLifecycleNotice,type QqBotNotice} from "./notices.ts";
 import type {QqBotScopeOperation,QqBotScopeOperationResult} from "./scope-operations.ts";
@@ -256,6 +257,13 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if (!membership) return empty("unsupported");
       const result=await api.members(membership,AbortSignal.any([lifecycle,signal]));
       return {...result,scope,conversation};
+    },
+    async listJoinedGuilds(route:QqBotRoute,signal:AbortSignal):Promise<QqBotGuildDiscoveryResult>{
+      const empty=(status:QqBotGuildDiscoveryResult["status"]):QqBotGuildDiscoveryResult=>({status,guilds:[],pages:0});
+      if(!account.guildDiscovery||!account.guild||account.guild==="off")return empty("unsupported");
+      if(!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo)return empty("rejected");
+      const known=observed.get(key(route,route.replyTo));if(!known||known.expires<=Date.now()||known.message.conversation.transportKind!=="guild")return empty("rejected");
+      return api.listJoinedGuilds(AbortSignal.any([lifecycle,signal]));
     },
     async issueGuildMuteGrant(route:QqBotRoute,options:QqBotGuildMuteOptions,signal:AbortSignal):Promise<QqBotGuildMuteGrant|undefined>{
       if(!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo)return;

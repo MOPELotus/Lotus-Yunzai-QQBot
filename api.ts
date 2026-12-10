@@ -1,3 +1,4 @@
+import {readJoinedGuilds,type QqBotGuildDiscoveryResult} from "./guild-discovery.ts";
 import {runScopeOperation,type QqBotScopeOperation,type QqBotScopeOperationResult} from "./scope-operations.ts";
 import {readQqBotMembers,type QqBotMemberListResult} from "./members.ts";
 // QQ Open Platform API contract, documented at Tencent bot-docs 645787a.
@@ -257,6 +258,10 @@ export class QqBotApi {
       const message=parseQqBotMessage(this.#config.guild==="private"?"MESSAGE_CREATE":"AT_MESSAGE_CREATE",data,this.#config,{allowBot:true});
       return message?{status:"ok",message}:{status:"unknown"};
     }catch(error){return {status:signal.aborted||error instanceof QqBotApiError&&error.kind==="authentication"?"rejected":"unknown"};}
+  }
+
+  async listJoinedGuilds(signal:AbortSignal):Promise<QqBotGuildDiscoveryResult>{
+    return readJoinedGuilds((path,active)=>this.#open(path,"GET",active),signal);
   }
 
   async scopeOperation(conversation: QqBotConversation, operation: QqBotScopeOperation, signal: AbortSignal): Promise<QqBotScopeOperationResult> {

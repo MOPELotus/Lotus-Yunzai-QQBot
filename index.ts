@@ -9,3 +9,5 @@ export {scopeOperationNames,type QqBotScopeOperation,type QqBotScopeOperationRes
 export {noticeGroupNames,type QqBotNoticeGroup,type QqBotNotice,type QqBotNoticeType} from "./notices.ts";
 
 export type {QqBotGuildMuteGrant,QqBotGuildMuteOptions} from "./guild-mute-grants.ts";
+
+export type {QqBotJoinedGuild,QqBotGuildDiscoveryResult} from "./guild-discovery.ts";

@@ -8,6 +8,7 @@ export type QqBotGuildOperation =
   | {readonly type:"guild.rename-channel";readonly name:string}
   | {readonly type:"guild.channels"}
   | {readonly type:"guild.member";readonly memberId:string}
+  | {readonly type:"guild.channel-permissions";readonly memberId:string}
   | {readonly type:"guild.roles"}
   | ({readonly type:"guild.mute-member";readonly memberId:string}&MuteTime)
   | ({readonly type:"guild.mute-all"}&MuteTime)
@@ -22,7 +23,7 @@ export type QqBotGuildOperation =
   | {readonly type:"guild.remove-announce";readonly messageId:string;readonly all?:never}
   | {readonly type:"guild.remove-announce";readonly all:true;readonly messageId?:never};
 export const guildOperationNames = Object.freeze([
-  "guild.info","guild.self","guild.channel-info","guild.rename-channel","guild.channels","guild.member","guild.roles","guild.mute-member","guild.mute-all","guild.mute-members",
+  "guild.info","guild.self","guild.channel-info","guild.rename-channel","guild.channels","guild.member","guild.channel-permissions","guild.roles","guild.mute-member","guild.mute-all","guild.mute-members",
   "guild.remove-member","guild.set-member-role","guild.pins","guild.pin","guild.unpin","guild.announce","guild.remove-announce",
 ] as const);
 export interface QqBotGuildOperationFailure {
@@ -63,7 +64,7 @@ export async function runGuildOperation(guildId:string,channelId:string|undefine
   if(!value||!guildOperationNames.includes(type as never))return {status:"unsupported"};
   const guild="/guilds/"+encodeURIComponent(guildId),channel=channelId===undefined?undefined:"/channels/"+encodeURIComponent(channelId);
   let path:string,method:"GET"|"POST"|"PATCH"|"PUT"|"DELETE"="GET",body:Readonly<Record<string,unknown>>|undefined;
-  let expected:"guild"|"self"|"channel"|"renamed-channel"|"channels"|"member"|"roles"|"empty"|"mute-many"|"pins"|"announce";
+  let expected:"guild"|"self"|"channel"|"renamed-channel"|"channels"|"member"|"channel-permissions"|"roles"|"empty"|"mute-many"|"pins"|"announce";
   switch(type){
     case "guild.info":if(!exact(value,["type"]))return denied();path=guild;expected="guild";break;
     case "guild.self":if(!exact(value,["type"]))return denied();path="/users/@me";expected="self";break;
@@ -74,6 +75,9 @@ export async function runGuildOperation(guildId:string,channelId:string|undefine
       if(!exact(value,["type","name"])||typeof value.name!=="string"||!value.name.trim()||value.name.trim()!==value.name||value.name.length>256||/[\p{Cc}]/u.test(value.name))return denied();
       path=channel;method="PATCH";body={name:value.name};expected="renamed-channel";break;
     case "guild.channels":if(!exact(value,["type"]))return denied();path=guild+"/channels";expected="channels";break;
+    case "guild.channel-permissions":
+      if(!channel)return {status:"unsupported"};if(!exact(value,["type","memberId"])||!opaqueId(value.memberId))return denied();
+      path=channel+"/members/"+encodeURIComponent(value.memberId as string)+"/permissions";expected="channel-permissions";break;
     case "guild.member":
       if(!exact(value,["type","memberId"])||!opaqueId(value.memberId))return denied();
       path=guild+"/members/"+encodeURIComponent(value.memberId as string);expected="member";break;
@@ -135,6 +139,8 @@ export async function runGuildOperation(guildId:string,channelId:string|undefine
       if(!Array.isArray(channels)||channels.length>4000||channels.some(entry=>{const c=object(entry);return !c||!opaqueId(c.id)||c.guild_id!==guildId;}))return unknown();
       return {status:"ok",data:channels};
     }
+    if(expected==="channel-permissions")return data&&data.channel_id===channelId&&data.user_id===value.memberId&&typeof data.permissions==="string"&&/^(0|[1-9][0-9]{0,39})$/u.test(data.permissions)?
+      {status:"ok",data:{channel_id:data.channel_id,user_id:data.user_id,permissions:data.permissions}}:unknown();
     if(expected==="member")return data&&object(data.user)?.id===value.memberId&&(data.roles===undefined||ids(data.roles))?{status:"ok",data:result.body}:unknown();
     if(expected==="roles")return data&&data.guild_id===guildId&&Array.isArray(data.roles)&&data.roles.length<=4000&&data.roles.every(entry=>opaqueId(object(entry)?.id))?{status:"ok",data:result.body}:unknown();
     if(expected==="mute-many"){

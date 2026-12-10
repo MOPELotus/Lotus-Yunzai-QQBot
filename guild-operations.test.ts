@@ -17,7 +17,7 @@ test("guild read contracts preserve opaque IDs and validate provider scope",asyn
   for(const[input,data,path]of cases){const r=await execute(input,{status:200,body:data});expect(r.result).toEqual({status:"ok",data});expect(r.calls).toEqual([{path,method:"GET",body:undefined}]);}
   expect((await execute({type:"guild.member",memberId:"one"},{status:200,body:{user:{id:"other"},roles:["2"]}})).result.status).toBe("unknown");
   expect((await execute({type:"guild.channels"},{status:200,body:[{id:"channel",guild_id:"other"}]})).result.status).toBe("unknown");
-  expect(guildOperationNames).toHaveLength(17);
+  expect(guildOperationNames).toHaveLength(18);
 });
 test("mute operations send one exact write and batch results preserve actual successful subset",async()=>{
   for(const[input,path,body]of[
@@ -89,3 +89,12 @@ test("bot identity is read from users/@me without guessing AppID or exposing spe
   expect(r.calls).toEqual([{path:"/users/@me",method:"GET",body:undefined}]);expect(r.result).toEqual({status:"ok",data:{id:provider.id,bot:true,username:provider.username,avatar:provider.avatar}});
   for(const body of[{id:123,bot:true},{id:"user",bot:false},{}])expect((await execute({type:"guild.self"},{status:200,body})).result.status).toBe("unknown");
 });
+
+ test("channel permission reads retain exact user/channel and decimal bitset without claiming Bot visibility as actor authority",async()=>{
+  const op={type:"guild.channel-permissions",memberId:"actor"} as const,data={channel_id:"channel",user_id:"actor",permissions:"5",union_openid:"private"};
+  const r=await execute(op,{status:200,body:data});expect(r.calls[0]).toEqual({path:"/channels/channel/members/actor/permissions",method:"GET",body:undefined});
+  expect(r.result).toEqual({status:"ok",data:{channel_id:"channel",user_id:"actor",permissions:"5"}});
+  for(const body of [{...data,user_id:"other"},{...data,channel_id:"other"},{...data,permissions:"0x5"},{...data,permissions:-1}])
+    expect((await execute(op,{status:200,body})).result.status).toBe("unknown");
+  expect((await execute(op,undefined,null)).result.status).toBe("unsupported");
+ });

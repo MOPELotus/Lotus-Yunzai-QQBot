@@ -64,3 +64,5 @@
 内部 `onLifecycle` 复用上述已证实的原生事件，不新增事件合同、订阅位或被动发送资格。它与用户通知开关分离，供宿主持久保存真实退群/拒收状态；离线验证覆盖通知类别关闭时的签名 Webhook 状态投递，以及宿主重载持久撤销记录后拒绝旧目标。该测试不把适配器内存状态称为已跨进程持久化。
 
 定时全员禁言授权复用上述当前频道自身用户、成员角色与 `PATCH /guilds/{guild_id}/mute` 合同，仅新增本地独立签名机制，不扩大官方 API 范围。`86400` / `0` 分别映射明确的 `mute_seconds`；角色 `5` 仅属子频道权限，不能作为全频道管理权限。离线模拟覆盖正常重启读取、双方角色失效、配置关闭、目标/权限版本篡改、只读签名误用、取消和未知写入不自动重放；没有真实账号写入验收。
+
+频道发现采用当前真实导航的 [GET /users/@me/guilds](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/users_me_guilds.get.html) 和 [GET /guilds/{guild_id}/channels](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/guilds_guild_id_channels.get.html) 合同。前者支持 `before` / `after` / `limit<=100`，实现固定向后分页读到空页，不把短页猜成完整；响应支持文档的数组和 `guilds` 包装，输出只保留 ID、名称。后者的 `permissions` 是令牌用户（Bot）视角，不据此授权消息操作者。个人权限读取采用 [GET 子频道用户权限](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/channel_permissions/get_channel_permissions.html) 和其权限模型，保留真实位集与机器人管理员限制。上述资源时间和哈希见 `contracts.json`。
