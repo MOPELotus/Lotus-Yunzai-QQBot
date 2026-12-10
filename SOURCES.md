@@ -58,3 +58,5 @@
 事件通知按当前官网 `autogen/event/` 的群成员、入群申请、机器人加入/移除、好友与接收开关事件，以及频道服务器/子频道生命周期和 `server-inter/channel/role/guild_member.html` 合同实现。真实页面抓取时间与 SHA-256 已纳入 `contracts.json`。群成员事件使用 `GROUP_MEMBER_EVENT (1<<24)`，频道成员使用 `GUILD_MEMBERS (1<<1)`，其余按具体类别开启；不将成员事件自动用作被动回复触发。申请中的 `auto_approved.strategy_id` 表示已自动批准，不能重新当作待审；没有操作者字段的退群事件不猜测踢人。
 
 全体提及采用当前[频道消息格式](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/message/format.html) 明确的出站 `@everyone` 合同。[群消息模型](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_message_create.html) 的 `<@all>` 描述入站替换；未将这一描述推定为群出站合同。当前未接反应事件（没有对应既有宿主业务），消息删除事件的当前独立负载合同仍待核；不据仅有事件名称猜字段。
+
+头像字段采用当前 `GROUP_AT_MESSAGE_CREATE`、`GROUP_MESSAGE_CREATE`、`C2C_MESSAGE_CREATE` 的 Author 及频道 User 模型；只保留真实 `avatar`，不把群成员查询缺少的头像补成虚构字段。引用消息 GET 参考官方 [Node SDK 获取指定消息](https://bot.q.qq.com/wiki/develop/nodesdk/message/get_message_of_id.html) 与 [Go SDK 获取指定消息](https://bot.q.qq.com/wiki/develop/gosdk/api/message/get_message.html) 的子频道/消息参数合同，固定 `/channels/{channel_id}/messages/{message_id}`，仅用于当前原生引用。相关公开资源哈希和抓取时间见机器清单；返回包可为 Message 本体或文档所列 `message` 包装，二者均校验实际范围，不把 SDK 包装当作跨会话读取许可。

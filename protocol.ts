@@ -81,6 +81,7 @@ export interface QqBotMessage {
   readonly scope: QqBotScope;
   readonly conversation: QqBotConversation;
   readonly actor: string;
+  readonly actorProfile?: {readonly avatar?:string;readonly username?:string;readonly bot?:boolean};
   readonly messageId: string;
   readonly parts: readonly QqBotIncomingPart[];
   readonly providerTimestamp: string;
@@ -233,10 +234,10 @@ function inboundParts(body: Readonly<Record<string, unknown>>, kind: QqBotConver
   return parts;
 }
 
-export function parseQqBotMessage(type: string, payload: unknown, config: QqBotConfig): QqBotMessage | undefined {
+export function parseQqBotMessage(type: string, payload: unknown, config: QqBotConfig, options: {readonly allowBot?:boolean} = {}): QqBotMessage | undefined {
   const body = object(payload);
   const author = object(body?.author);
-  if (!body || !author || author.bot === true) return;
+  if (!body || !author || author.bot === true && !options.allowBot) return;
   const messageId = opaqueId(body.id);
   const timestamp = opaqueId(body.timestamp);
   if (!messageId || !timestamp || !Number.isFinite(Date.parse(timestamp))) return;
@@ -263,7 +264,11 @@ export function parseQqBotMessage(type: string, payload: unknown, config: QqBotC
   const parts = inboundParts(body, conversation.transportKind);
   if (!parts.length || parts.length > 128 || parts.some(part => part.type === "text" && part.text.length > 65_536)) return;
   const scope = { adapter: "qqbot", platform: "qq", instance: config.instance, account: config.appId } as const;
-  return { scope, conversation, actor, messageId, parts, providerTimestamp: timestamp,
+  const avatarUrl=typeof author.avatar === "string" && author.avatar.length<=2048 ? URL.parse(author.avatar) : null;
+  const avatar=avatarUrl && avatarUrl.protocol==="https:" && !avatarUrl.username && !avatarUrl.password && !avatarUrl.hash && !avatarUrl.port ? avatarUrl.href : undefined;
+  const username=typeof author.username === "string" && author.username.length<=256 && !/\p{Cc}/u.test(author.username) ? author.username : undefined;
+  const actorProfile=avatar!==undefined||username!==undefined||typeof author.bot==="boolean" ? {avatar,username,...(typeof author.bot==="boolean"&&{bot:author.bot})} : undefined;
+  return { scope, conversation, actor, messageId, parts, providerTimestamp: timestamp,...(actorProfile&&{actorProfile}),
     replyTo: (conversation.transportKind === "guild" || conversation.transportKind === "dm")
       ? opaqueId(object(body.message_reference)?.message_id) : undefined };
 }
@@ -279,3 +284,5 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
   validateConfig(config);
   return Object.freeze(config);
 }
+
+export type QqBotReadMessageResult={readonly status:"ok";readonly message:QqBotMessage}|{readonly status:"unsupported"|"rejected"|"unknown"};

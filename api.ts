@@ -3,7 +3,7 @@ import {readQqBotMembers,type QqBotMemberListResult} from "./members.ts";
 // QQ Open Platform API contract, documented at Tencent bot-docs 645787a.
 import { createHash } from "node:crypto";
 import { markdown, keyboard, linkCard, type WireLinkCard, type WireMarkdown, type WireKeyboard } from "./rich-content.ts";
-import { opaqueId, object, pathFor, type QqBotConfig, type QqBotConversation,
+import { parseQqBotMessage, type QqBotReadMessageResult, opaqueId, object, pathFor, type QqBotConfig, type QqBotConversation,
   type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveReceipt, type QqBotDeliveryFailure, type QqBotRecallResult } from "./protocol.ts";
 
 const tokenUrl = "https://bots.qq.com/app/getAppAccessToken";
@@ -113,6 +113,7 @@ export class QqBotApiError extends Error {
 
 export class QqBotApi {
   readonly #base: URL;
+  readonly #config:QqBotConfig;
   readonly #appId: string;
   readonly #secret: string;
   readonly #sandbox: boolean;
@@ -121,6 +122,7 @@ export class QqBotApi {
   readonly #memberReadTimes: number[] = [];
 
   constructor(config: QqBotConfig, readonly request: typeof fetch = fetch) {
+    this.#config=Object.freeze({...config});
     this.#sandbox = config.sandbox === true;
     this.#base = new URL("https://" + (this.#sandbox ? sandbox : production));
     this.#appId = config.appId;
@@ -239,6 +241,22 @@ export class QqBotApi {
       const code = Number(object(result.body)?.code);
       return result.status >= 200 && result.status < 300 && (!Number.isFinite(code) || code === 0) ? "confirmed" : "rejected";
     } catch { return "unknown"; }
+  }
+
+  /** Only the gateway's verified current-channel reference reader invokes this fixed GET. */
+  async readMessage(conversation:QqBotConversation,messageId:string,signal:AbortSignal):Promise<QqBotReadMessageResult>{
+    if(conversation.transportKind!=="guild"||!opaqueId(messageId))return {status:"unsupported"};
+    if(signal.aborted)return {status:"rejected"};
+    try{
+      const response=await this.#open("/channels/"+encodeURIComponent(conversation.id)+"/messages/"+encodeURIComponent(messageId),"GET",signal);
+      const body=object(response.body),code=Number(body?.err_code??body?.code);
+      if(response.status===408||response.status>=500)return {status:"unknown"};
+      if(response.status<200||response.status>=300||Number.isFinite(code)&&code!==0)return {status:"rejected"};
+      const data=object(body?.message)??body;
+      if(data?.id!==messageId||data?.channel_id!==conversation.id||data?.guild_id!==conversation.parentId)return {status:"unknown"};
+      const message=parseQqBotMessage(this.#config.guild==="private"?"MESSAGE_CREATE":"AT_MESSAGE_CREATE",data,this.#config,{allowBot:true});
+      return message?{status:"ok",message}:{status:"unknown"};
+    }catch(error){return {status:signal.aborted||error instanceof QqBotApiError&&error.kind==="authentication"?"rejected":"unknown"};}
   }
 
   async scopeOperation(conversation: QqBotConversation, operation: QqBotScopeOperation, signal: AbortSignal): Promise<QqBotScopeOperationResult> {

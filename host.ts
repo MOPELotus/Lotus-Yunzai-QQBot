@@ -5,7 +5,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { makeReply, QqBotApi, mediaByteLimit } from "./api.ts";
 import { runQqBotGateway, type QqBotSocketFactory } from "./gateway.ts";
 import { opaqueId, object, messageRouteKey, parseQqBotMessage, qqBotIntents, replyLifetime, replyLimit, validateConfig,
-  type QqBotConfig, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
+  type QqBotConfig, type QqBotReadMessageResult, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
 
 import { createQqBotWebhook } from "./webhook.ts";
 
@@ -249,6 +249,15 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if (!membership) return empty("unsupported");
       const result=await api.members(membership,AbortSignal.any([lifecycle,signal]));
       return {...result,scope,conversation};
+    },
+    async readMessage(route:QqBotRoute,messageId:string,signal:AbortSignal):Promise<QqBotReadMessageResult>{
+      if(!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo||!opaqueId(messageId))return {status:"rejected"};
+      const known=observed.get(key(route,route.replyTo));
+      if(!known||known.expires<=Date.now()||known.message.replyTo!==messageId)return {status:"rejected"};
+      const cached=observed.get(key(known.message,messageId));
+      if(cached&&cached.expires>Date.now())return {status:"ok",message:structuredClone(cached.message)};
+      if(known.message.conversation.transportKind!=="guild")return {status:"unsupported"};
+      return api.readMessage(known.message.conversation,messageId,AbortSignal.any([lifecycle,signal]));
     },
     /** Call only from the host's explicit subscription flow, never merely because a message arrived. */
     createProactiveTarget(route: QqBotRoute): QqBotProactiveTarget | undefined {

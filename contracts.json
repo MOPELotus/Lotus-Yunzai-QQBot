@@ -416,6 +416,36 @@
       "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_message_create.html",
       "sha256": "b3d60421b873a9c8af639374d7e6c8fad7a5947f9535f908e0443ca658051016",
       "fetchedAt": "2026-12-10T12:48:35.672570+00:00"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/openapi/user/model.html",
+      "sha256": "65b8ffc72cb263c5ec679fb4c9acd96592b1bf41d93f14a84698ea55783b296e",
+      "fetchedAt": "2026-12-10T12:48:35.672570+00:00"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/manage/user/model.html",
+      "sha256": "e3ad122d0b08b4d79f1e8c97f550ff3aa7ab6e5607ad11c3383c01391aa7fa2f",
+      "fetchedAt": "2026-12-10T12:48:35.672570+00:00"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/gosdk/api/message/get_message.html",
+      "sha256": "ae94ec1fd40dfa7e2143d2ba6a1c12b1268182c87a4ceab4b31f51400f51b0f7",
+      "fetchedAt": "2026-12-10T12:48:35.672570+00:00"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/nodesdk/message/get_message_of_id.html",
+      "sha256": "73ade2dda7b4a5cd85b6f827e2bedcdb19d71750b4b2e43f106cf79f54ce4196",
+      "fetchedAt": "2026-12-10T12:48:35.672570+00:00"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_at_message_create.html",
+      "sha256": "8290b547806a3574d89e5b50e81829b4f484422dd873fbdcf6ce26dec147b405",
+      "fetchedAt": "2026-12-10T12:48:35.672570+00:00"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/c2c_message_create.html",
+      "sha256": "8dce84474a2cdc2a2bfa743a2847d0d51178c040616cdfc193e65e02b68da2ad",
+      "fetchedAt": "2026-12-10T12:48:35.672570+00:00"
     }
   ],
   "notes": [
