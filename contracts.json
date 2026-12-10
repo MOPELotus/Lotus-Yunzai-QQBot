@@ -456,6 +456,12 @@
       "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/channel_permissions/model.html",
       "fetchedAt": "2026-12-10T13:57:30.896451+00:00",
       "sha256": "3d310e38fb43518e8c32f5c20c2b1a15090c4c60606e149f6d4e06fc2a9efe6e"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_info.get.html",
+      "fetchedAt": "2026-12-10T14:02:40.517316+00:00",
+      "updatedAt": "11/16/2026, 8:20:41 PM",
+      "sha256": "5d0fbf90e459ab94062575424eaa4d0ff59c457399fb1395a0411e9248d9da81"
     }
   ],
   "notes": [

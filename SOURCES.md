@@ -66,3 +66,5 @@
 定时全员禁言授权复用上述当前频道自身用户、成员角色与 `PATCH /guilds/{guild_id}/mute` 合同，仅新增本地独立签名机制，不扩大官方 API 范围。`86400` / `0` 分别映射明确的 `mute_seconds`；角色 `5` 仅属子频道权限，不能作为全频道管理权限。离线模拟覆盖正常重启读取、双方角色失效、配置关闭、目标/权限版本篡改、只读签名误用、取消和未知写入不自动重放；没有真实账号写入验收。
 
 频道发现采用当前真实导航的 [GET /users/@me/guilds](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/users_me_guilds.get.html) 和 [GET /guilds/{guild_id}/channels](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/guilds_guild_id_channels.get.html) 合同。前者支持 `before` / `after` / `limit<=100`，实现固定向后分页读到空页，不把短页猜成完整；响应支持文档的数组和 `guilds` 包装，输出只保留 ID、名称。后者的 `permissions` 是令牌用户（Bot）视角，不据此授权消息操作者。个人权限读取采用 [GET 子频道用户权限](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/channel_permissions/get_channel_permissions.html) 和其权限模型，保留真实位集与机器人管理员限制。上述资源时间和哈希见 `contracts.json`。
+
+用户资料回退采用当前官网真实导航的 [GET /v2/users/{user_openid}/info](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_info.get.html)，更新于 2026-11-16，合同频率为 10 QPS，`40184001` 明确为无好友关系。`contracts.json` 保存本轮抓取时间及 SHA-256。仅投影实际 `username` / `avatar`，不传播跨应用 union 字段、不把 `allow_proactive_msg` 当作用户在本机明确订阅的替代。未把群成员或频道身份猜为此接口的 C2C 标识。

@@ -7,7 +7,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { makeReply, QqBotApi, mediaByteLimit } from "./api.ts";
 import { runQqBotGateway, type QqBotSocketFactory } from "./gateway.ts";
 import { opaqueId, object, messageRouteKey, parseQqBotMessage, qqBotIntents, replyLifetime, replyLimit, validateConfig,
-  type QqBotConfig, type QqBotReadMessageResult, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
+  type QqBotConfig, type QqBotReadMessageResult, type QqBotReadActorProfileResult, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
 
 import { createQqBotWebhook } from "./webhook.ts";
 
@@ -257,6 +257,14 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if (!membership) return empty("unsupported");
       const result=await api.members(membership,AbortSignal.any([lifecycle,signal]));
       return {...result,scope,conversation};
+    },
+    async readActorProfile(route:QqBotRoute,actorId:string,signal:AbortSignal):Promise<QqBotReadActorProfileResult>{
+      if(!account.userInfo||account.groupAndPrivate===false)return {status:"unsupported"};
+      if(!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo)return {status:"rejected"};
+      const known=observed.get(key(route,route.replyTo));
+      // The user-info endpoint consumes C2C user_openid, never a group member_openid or guild user ID.
+      if(!known||known.expires<=Date.now()||known.message.conversation.transportKind!=="c2c"||actorId!==known.message.actor||blockedDestination(known.message.conversation))return {status:"rejected"};
+      return api.readActorProfile(actorId,AbortSignal.any([lifecycle,signal]));
     },
     async listJoinedGuilds(route:QqBotRoute,signal:AbortSignal):Promise<QqBotGuildDiscoveryResult>{
       const empty=(status:QqBotGuildDiscoveryResult["status"]):QqBotGuildDiscoveryResult=>({status,guilds:[],pages:0});

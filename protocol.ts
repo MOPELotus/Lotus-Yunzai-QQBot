@@ -12,6 +12,7 @@ export interface QqBotConfig {
   readonly interactions?: boolean;
   readonly members?: boolean;
   readonly guildDiscovery?:boolean;
+  readonly userInfo?:boolean;
   readonly noticeGroups?: readonly QqBotNoticeGroup[];
   readonly scopeOperations?: readonly QqBotScopeOperationName[];
   readonly allowedButtonSchemes?: readonly string[];
@@ -82,7 +83,7 @@ export interface QqBotMessage {
   readonly scope: QqBotScope;
   readonly conversation: QqBotConversation;
   readonly actor: string;
-  readonly actorProfile?: {readonly avatar?:string;readonly username?:string;readonly bot?:boolean};
+  readonly actorProfile?: QqBotActorProfile;
   readonly messageId: string;
   readonly parts: readonly QqBotIncomingPart[];
   readonly providerTimestamp: string;
@@ -141,7 +142,7 @@ export function validateConfig(config: QqBotConfig): void {
       typeof config.appId !== "string" || !/^\d{1,32}$/u.test(config.appId) ||
       !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
       (config.transport !== undefined && config.transport !== "ws" && config.transport !== "webhook") ||
-      [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions, config.members, config.guildDiscovery].some(value => value !== undefined && typeof value !== "boolean") ||
+      [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions, config.members, config.guildDiscovery, config.userInfo].some(value => value !== undefined && typeof value !== "boolean") ||
       (config.noticeGroups !== undefined && (!Array.isArray(config.noticeGroups) || config.noticeGroups.length > noticeGroupNames.length ||
         !config.noticeGroups.every(name => noticeGroupNames.includes(name)) || new Set(config.noticeGroups).size !== config.noticeGroups.length)) ||
       (config.scopeOperations !== undefined && (!Array.isArray(config.scopeOperations) || config.scopeOperations.length > scopeOperationNames.length ||
@@ -265,10 +266,7 @@ export function parseQqBotMessage(type: string, payload: unknown, config: QqBotC
   const parts = inboundParts(body, conversation.transportKind);
   if (!parts.length || parts.length > 128 || parts.some(part => part.type === "text" && part.text.length > 65_536)) return;
   const scope = { adapter: "qqbot", platform: "qq", instance: config.instance, account: config.appId } as const;
-  const avatarUrl=typeof author.avatar === "string" && author.avatar.length<=2048 ? URL.parse(author.avatar) : null;
-  const avatar=avatarUrl && avatarUrl.protocol==="https:" && !avatarUrl.username && !avatarUrl.password && !avatarUrl.hash && !avatarUrl.port ? avatarUrl.href : undefined;
-  const username=typeof author.username === "string" && author.username.length<=256 && !/\p{Cc}/u.test(author.username) ? author.username : undefined;
-  const actorProfile=avatar!==undefined||username!==undefined||typeof author.bot==="boolean" ? {avatar,username,...(typeof author.bot==="boolean"&&{bot:author.bot})} : undefined;
+  const actorProfile=parseQqBotActorProfile(author);
   return { scope, conversation, actor, messageId, parts, providerTimestamp: timestamp,...(actorProfile&&{actorProfile}),
     replyTo: (conversation.transportKind === "guild" || conversation.transportKind === "dm")
       ? opaqueId(object(body.message_reference)?.message_id) : undefined };
@@ -279,7 +277,7 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
   const input = object(value);
   const config = {
     instance: input?.instance, transport: input?.transport, appId: input?.appId, appSecret: input?.appSecret,
-    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, members: input?.members, guildDiscovery: input?.guildDiscovery, noticeGroups: input?.noticeGroups, scopeOperations: input?.scopeOperations, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
+    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, members: input?.members, guildDiscovery: input?.guildDiscovery, userInfo: input?.userInfo, noticeGroups: input?.noticeGroups, scopeOperations: input?.scopeOperations, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
     guild: input?.guild, guildDirect: input?.guildDirect,
   } as QqBotConfig;
   validateConfig(config);
@@ -287,3 +285,14 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
 }
 
 export type QqBotReadMessageResult={readonly status:"ok";readonly message:QqBotMessage}|{readonly status:"unsupported"|"rejected"|"unknown"};
+
+export interface QqBotActorProfile {readonly avatar?:string;readonly username?:string;readonly bot?:boolean}
+export type QqBotReadActorProfileResult={readonly status:"ok";readonly actorProfile:QqBotActorProfile}|
+ {readonly status:"unsupported"|"rejected"|"unknown";readonly code?:number;readonly failure?:{readonly reason:"not-friend"|"permission"|"rate-limit"|"network"|"server"|"protocol"|"cancelled";readonly httpStatus?:number}};
+export function parseQqBotActorProfile(input:unknown):QqBotActorProfile|undefined{
+ const author=object(input);if(!author)return;
+ const avatarUrl=typeof author.avatar === "string" && author.avatar.length<=2048 ? URL.parse(author.avatar) : null;
+ const avatar=avatarUrl && avatarUrl.protocol==="https:" && !avatarUrl.username && !avatarUrl.password && !avatarUrl.hash && !avatarUrl.port ? avatarUrl.href : undefined;
+ const username=typeof author.username === "string" && author.username.length<=256 && !/\p{Cc}/u.test(author.username) ? author.username : undefined;
+ return avatar!==undefined||username!==undefined||typeof author.bot==="boolean" ? {avatar,username,...(typeof author.bot==="boolean"&&{bot:author.bot})} : undefined;
+}

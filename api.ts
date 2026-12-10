@@ -4,7 +4,7 @@ import {readQqBotMembers,type QqBotMemberListResult} from "./members.ts";
 // QQ Open Platform API contract, documented at Tencent bot-docs 645787a.
 import { createHash } from "node:crypto";
 import { markdown, keyboard, linkCard, type WireLinkCard, type WireMarkdown, type WireKeyboard } from "./rich-content.ts";
-import { parseQqBotMessage, type QqBotReadMessageResult, opaqueId, object, pathFor, type QqBotConfig, type QqBotConversation,
+import { parseQqBotActorProfile,type QqBotReadActorProfileResult, parseQqBotMessage, type QqBotReadMessageResult, opaqueId, object, pathFor, type QqBotConfig, type QqBotConversation,
   type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveReceipt, type QqBotDeliveryFailure, type QqBotRecallResult } from "./protocol.ts";
 
 const tokenUrl = "https://bots.qq.com/app/getAppAccessToken";
@@ -121,6 +121,7 @@ export class QqBotApi {
   #cache?: { readonly token: string; readonly expires: number };
   #refresh?: Promise<string>;
   readonly #memberReadTimes: number[] = [];
+  readonly #userInfoReadTimes:number[]=[];
 
   constructor(config: QqBotConfig, readonly request: typeof fetch = fetch) {
     this.#config=Object.freeze({...config});
@@ -258,6 +259,22 @@ export class QqBotApi {
       const message=parseQqBotMessage(this.#config.guild==="private"?"MESSAGE_CREATE":"AT_MESSAGE_CREATE",data,this.#config,{allowBot:true});
       return message?{status:"ok",message}:{status:"unknown"};
     }catch(error){return {status:signal.aborted||error instanceof QqBotApiError&&error.kind==="authentication"?"rejected":"unknown"};}
+  }
+
+  async readActorProfile(actorId:string,signal:AbortSignal):Promise<QqBotReadActorProfileResult>{
+    if(!opaqueId(actorId))return {status:"rejected",failure:{reason:"permission"}};
+    try{
+      while(true){
+        signal.throwIfAborted();const now=Date.now();while(this.#userInfoReadTimes.length&&this.#userInfoReadTimes[0]!<=now-1000)this.#userInfoReadTimes.shift();
+        if(this.#userInfoReadTimes.length<10){this.#userInfoReadTimes.push(now);break;}
+        await new Promise<void>((resolve,reject)=>{const abort=()=>{clearTimeout(timer);reject(signal.reason);};const timer=setTimeout(()=>{signal.removeEventListener("abort",abort);resolve();},Math.max(1,this.#userInfoReadTimes[0]!+1001-now));signal.addEventListener("abort",abort,{once:true});if(signal.aborted)abort();});
+      }
+      const response=await this.#open("/v2/users/"+encodeURIComponent(actorId)+"/info","GET",signal),body=object(response.body),code=Number(body?.err_code??body?.code);
+      if(signal.aborted)return {status:"rejected",failure:{reason:"cancelled"}};
+      if(code===40184001)return {status:"rejected",code,failure:{reason:"not-friend",httpStatus:response.status}};
+      if(response.status<200||response.status>=300||Number.isFinite(code)&&code!==0)return {status:response.status===408||response.status>=500?"unknown":"rejected",...(Number.isFinite(code)&&{code}),failure:{reason:response.status===429?"rate-limit":response.status>=500||response.status===408?"server":"permission",httpStatus:response.status}};
+      const actorProfile=parseQqBotActorProfile({avatar:body?.avatar,username:body?.username});return actorProfile?{status:"ok",actorProfile}:{status:"unknown",failure:{reason:"protocol"}};
+    }catch(error){return {status:signal.aborted||error instanceof QqBotApiError&&error.kind==="authentication"?"rejected":"unknown",failure:{reason:signal.aborted?"cancelled":error instanceof QqBotApiError&&error.kind==="authentication"?"permission":"network"}};}
   }
 
   async listJoinedGuilds(signal:AbortSignal):Promise<QqBotGuildDiscoveryResult>{
