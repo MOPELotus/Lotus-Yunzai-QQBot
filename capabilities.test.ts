@@ -274,3 +274,13 @@ test("everyone is an explicit guild format, never a fabricated group member",()=
 });
 
 test("plain group text cannot inject reserved mention tags",()=>{expect(makeReply(group,[{type:"text",text:'<qqbot-at-user id="all" /> <@all>'}])?.text).toBe('&lt;qqbot-at-user id="all" /&gt; &lt;@all&gt;');});
+
+test("MPEG Layer III sync is distinguished from AAC ADTS and Layer II without transcoding",()=>{
+ for(const second of [0xfb,0xf3,0xe3]){
+  const reply=makeReply(group,[{type:"audio",name:"source.mp3",bytes:Uint8Array.from([0xff,second,0x90,0x64])}]);
+  expect(reply?.media?.mime).toBe("audio/mpeg");
+ }
+ for(const second of [0xf1,0xf9,0xfd,0xeb])
+  expect(makeReply(group,[{type:"audio",name:"not-mp3.mp3",bytes:Uint8Array.from([0xff,second,0x90,0x64])}])).toBeUndefined();
+ expect(makeReply(group,[{type:"audio",name:"source.mp3",bytes:Buffer.from("ID3synthetic")}])?.media?.mime).toBe("audio/mpeg");
+});

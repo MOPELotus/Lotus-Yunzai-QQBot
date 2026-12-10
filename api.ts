@@ -54,7 +54,7 @@ function mediaType(kind: ReplyMedia["kind"], bytes: Uint8Array): string | undefi
   else if (kind === "audio") {
     if (head.toString().startsWith("#!SILK_V3") || head.subarray(1).toString().startsWith("#!SILK_V3")) return "audio/silk";
     if (head.subarray(0, 4).toString() === "RIFF" && head.subarray(8, 12).toString() === "WAVE") return "audio/wav";
-    if (head.subarray(0, 3).toString() === "ID3" || head[0] === 255 && (head[1]! & 0xe0) === 0xe0) return "audio/mpeg";
+    if (head.subarray(0, 3).toString() === "ID3" || head[0] === 255 && (head[1]! & 0xe0) === 0xe0 && (head[1]! & 6) === 2 && (head[1]! & 0x18) !== 8) return "audio/mpeg";
     if (head.subarray(0, 4).toString() === "fLaC") return "audio/flac";
     if (head.subarray(0, 4).toString() === "OggS") return "audio/ogg";
   }
