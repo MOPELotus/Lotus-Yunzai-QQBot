@@ -11,5 +11,14 @@
   "devDependencies": {
     "@types/bun": "1.4.4",
     "typescript": "6.0.3"
+  },
+  "description": "Lotus-Yunzai · QQBot 协议适配器",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MOPELotus/Lotus-Yunzai-QQBot.git"
+  },
+  "homepage": "https://github.com/MOPELotus/Lotus-Yunzai-QQBot#readme",
+  "bugs": {
+    "url": "https://github.com/MOPELotus/Lotus-Yunzai-QQBot/issues"
   }
 }
