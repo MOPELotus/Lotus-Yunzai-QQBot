@@ -2,6 +2,7 @@
 import { QqBotApi, QqBotApiError } from "./api.ts";
 import { object, opaqueId } from "./protocol.ts";
 
+export type QqBotSocketFactory = (url: string) => WebSocket;
 interface Session { id?: string; sequence?: number }
 export const GatewayOp = { dispatch: 0, heartbeat: 1, identify: 2, resume: 6, reconnect: 7,
   invalidSession: 9, hello: 10, ack: 11 } as const;
@@ -33,10 +34,10 @@ interface GatewayCallbacks {
 }
 
 function runSocket(url: URL, token: string, intents: number, session: Session, callbacks: GatewayCallbacks,
-  signal: AbortSignal): Promise<GatewayExit> {
+  signal: AbortSignal, connect: QqBotSocketFactory): Promise<GatewayExit> {
   return new Promise(resolve => {
     if (signal.aborted) { resolve({ ready: false }); return; }
-    const socket = new WebSocket(url.href);
+    const socket = connect(url.href);
     let ready = false;
     let hello = false;
     let finished = false;
@@ -115,7 +116,7 @@ function runSocket(url: URL, token: string, intents: number, session: Session, c
 }
 
 export async function runQqBotGateway(api: QqBotApi, intents: number, callbacks: GatewayCallbacks,
-  signal: AbortSignal): Promise<void> {
+  signal: AbortSignal, connect: QqBotSocketFactory = url => new WebSocket(url)): Promise<void> {
   const session: Session = {};
   let consecutiveFailures = 0;
   let invalid = 0;
@@ -123,7 +124,7 @@ export async function runQqBotGateway(api: QqBotApi, intents: number, callbacks:
     let result: GatewayExit;
     try {
       const { url, token } = await api.connectInfo(signal);
-      result = await runSocket(url, token, intents, session, callbacks, signal);
+      result = await runSocket(url, token, intents, session, callbacks, signal, connect);
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof QqBotApiError && error.kind !== "unavailable") throw error;

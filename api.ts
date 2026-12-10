@@ -15,7 +15,7 @@ export function gatewayLocation(value: unknown, useSandbox = false): URL | undef
   const raw = opaqueId(value);
   const url = raw ? URL.parse(raw) : null;
   const host = useSandbox ? sandbox : production;
-  if (url && url.protocol === "wss:" && url.hostname === host && !url.username && !url.password &&
+  if (url && url.protocol === "wss:" && (url.hostname === host || !useSandbox && url.hostname === "api.bot.qq.com") && !url.username && !url.password &&
       !url.port && !url.hash && /^\/websocket\/?$/u.test(url.pathname)) return url;
 }
 
@@ -82,7 +82,7 @@ export class QqBotApi {
   #cache?: { readonly token: string; readonly expires: number };
   #refresh?: Promise<string>;
 
-  constructor(config: QqBotConfig) {
+  constructor(config: QqBotConfig, readonly request: typeof fetch = fetch) {
     this.#sandbox = config.sandbox === true;
     this.#base = new URL("https://" + (this.#sandbox ? sandbox : production));
     this.#appId = config.appId;
@@ -90,7 +90,7 @@ export class QqBotApi {
   }
 
   async #fetch(url: URL | string, signal: AbortSignal, request: RequestInit): Promise<ApiReply> {
-    const response = await fetch(url, { ...request, redirect: "error",
+    const response = await this.request(url, { ...request, redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]) });
     return { status: response.status, body: await response.json().catch(() => undefined) };
   }

@@ -1,6 +1,7 @@
 // QQ Open Platform event formats, documented at Tencent bot-docs 645787a.
 export interface QqBotConfig {
   readonly instance: string;
+  readonly transport?: "ws" | "webhook";
   readonly appId: string;
   readonly appSecret: string;
   readonly sandbox?: boolean;
@@ -62,6 +63,7 @@ export function validateConfig(config: QqBotConfig): void {
   if (typeof config.instance !== "string" || !identifier.test(config.instance) ||
       typeof config.appId !== "string" || !/^\d{1,32}$/u.test(config.appId) ||
       !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
+      (config.transport !== undefined && config.transport !== "ws" && config.transport !== "webhook") ||
       [config.sandbox, config.groupAndPrivate, config.guildDirect].some(value => value !== undefined && typeof value !== "boolean") ||
       (config.guild !== undefined && !["public", "private", "off"].includes(config.guild)) || !qqBotIntents(config)) {
     throw new Error("QQ 官方 Bot 配置无效。");
@@ -177,4 +179,16 @@ export function parseQqBotMessage(type: string, payload: unknown, config: QqBotC
   return { scope, conversation, actor, messageId, parts, providerTimestamp: timestamp,
     replyTo: (conversation.transportKind === "guild" || conversation.transportKind === "dm")
       ? opaqueId(object(body.message_reference)?.message_id) : undefined };
+}
+
+/** Copies only the explicitly supported account configuration fields. */
+export function parseQqBotConfig(value: unknown): QqBotConfig {
+  const input = object(value);
+  const config = {
+    instance: input?.instance, transport: input?.transport, appId: input?.appId, appSecret: input?.appSecret,
+    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate,
+    guild: input?.guild, guildDirect: input?.guildDirect,
+  } as QqBotConfig;
+  validateConfig(config);
+  return Object.freeze(config);
 }
