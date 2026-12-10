@@ -122,6 +122,7 @@ export class QqBotApi {
   #refresh?: Promise<string>;
   readonly #memberReadTimes: number[] = [];
   readonly #userInfoReadTimes:number[]=[];
+  readonly #groupReadTimes=new Map<string,number[]>();
 
   constructor(config: QqBotConfig, readonly request: typeof fetch = fetch) {
     this.#config=Object.freeze({...config});
@@ -282,6 +283,12 @@ export class QqBotApi {
   }
 
   async scopeOperation(conversation: QqBotConversation, operation: QqBotScopeOperation, signal: AbortSignal): Promise<QqBotScopeOperationResult> {
+    if(conversation.transportKind==="group"&&!signal.aborted&&["group.bot-state","group.member","group.mute-status","group.join-requests"].includes(operation.type)){
+      const now=Date.now(),times=this.#groupReadTimes.get(operation.type)??[];
+      while(times.length&&times[0]!<=now-60_000)times.shift();
+      if(times.length>=30)return {status:"rejected",failure:{stage:"operation",reason:"rate-limit"}};
+      times.push(now);this.#groupReadTimes.set(operation.type,times);
+    }
     return runScopeOperation(conversation,operation,(path,method,active,body)=>this.#open(path,method,active,body),signal);
   }
 

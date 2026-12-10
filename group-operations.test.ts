@@ -96,3 +96,13 @@ test("abort before a write rejects without calling and abort after request start
  const operation=runGroupOperation("group",{type:"group.remove-members",members:["one"]},async()=>{calls++;return pending;},after.signal);
  after.abort();expect(await operation).toEqual({status:"unknown",failure:{stage:"operation",reason:"cancelled"}});resolve({status:200,body:{remove_members_result:"success"}});expect(calls).toBe(1);
 });
+
+test("scoped group read API limits stop the thirty-first per-endpoint call without network or any write",async()=>{
+ const {QqBotApi}=await import("./api.ts");let reads=0;
+ const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+  if(new URL(String(input)).pathname.includes("getAppAccessToken"))return Response.json({access_token:"synthetic",expires_in:7200});reads++;expect(init?.method).toBe("GET");return Response.json({member_openid:"issuer",member_role:"admin"});
+ })as typeof fetch;
+ const api=new QqBotApi({instance:"limit",appId:"123",appSecret:"synthetic"},request),c={kind:"group",transportKind:"group",id:"g"}as const;
+ for(let i=0;i<30;i++)expect((await api.scopeOperation(c,{type:"group.member",memberId:"issuer"},new AbortController().signal)).status).toBe("ok");
+ expect(await api.scopeOperation(c,{type:"group.member",memberId:"issuer"},new AbortController().signal)).toEqual({status:"rejected",failure:{stage:"operation",reason:"rate-limit"}});expect(reads).toBe(30);
+});

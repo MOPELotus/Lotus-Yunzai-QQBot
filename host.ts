@@ -1,4 +1,4 @@
-import {createQqBotModerationGrants,type QqBotModerationPolicy,type QqBotModerationPolicyOptions,type QqBotModerationGrant,type QqBotModerationActionOptions} from "./moderation-grants.ts";
+import {createQqBotModerationGrants,type QqBotModerationPolicy,type QqBotModerationPolicyOptions,type QqBotModerationGrant,type QqBotModerationActionOptions,type QqBotModerationReadOptions} from "./moderation-grants.ts";
 import type {QqBotGuildDiscoveryResult} from "./guild-discovery.ts";
 import {createQqBotGuildMuteGrants,type QqBotGuildMuteGrant,type QqBotGuildMuteOptions} from "./guild-mute-grants.ts";
 import {parseQqBotNotice,noticeGroup,isQqBotLifecycleNotice,type QqBotNotice} from "./notices.ts";
@@ -265,6 +265,10 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if(!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo)return;
       const known=observed.get(key(route,route.replyTo));if(!known||known.expires<=Date.now())return;
       return moderation.issue(known.message,options,AbortSignal.any([lifecycle,signal]));
+    },
+    async readModerationPolicy(policy:QqBotModerationPolicy,options:QqBotModerationReadOptions,signal:AbortSignal):Promise<QqBotScopeOperationResult>{
+      if(!lifecycle||lifecycle.aborted||signal.aborted||!online)return {status:"rejected",failure:{stage:"authorization",reason:"cancelled-or-offline"}};
+      return moderation.read(policy,options,AbortSignal.any([lifecycle,signal]));
     },
     async deriveModerationGrant(policy:QqBotModerationPolicy,options:QqBotModerationActionOptions,signal:AbortSignal):Promise<QqBotModerationGrant|undefined>{
       if(!lifecycle||lifecycle.aborted||signal.aborted||!online)return;

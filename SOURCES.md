@@ -70,3 +70,5 @@
 用户资料回退采用当前官网真实导航的 [GET /v2/users/{user_openid}/info](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_info.get.html)，更新于 2026-11-16，合同频率为 10 QPS，`40184001` 明确为无好友关系。`contracts.json` 保存本轮抓取时间及 SHA-256。仅投影实际 `username` / `avatar`，不传播跨应用 union 字段、不把 `allow_proactive_msg` 当作用户在本机明确订阅的替代。未把群成员或频道身份猜为此接口的 C2C 标识。
 
 投票/验证的后台策略只复用已经核实的 `group.bot-state`、`group.member`、`group.mute-members`、`group.remove-members` 及对应频道自身、成员、单成员禁言/移出合同。群侧使用真实 `member_role`，频道侧区分角色 `2` / `4` 与受保护的子频道角色 `5`。31 天策略、5 分钟目标授权和独立 HMAC 域属于本机安全机制，不声称是平台授权有效期；未从限制查询接口推导不存在的全群写入。测试通过真实签名模拟消息发行策略，再以未来主体的本地到期事件派生单次授权，覆盖重启、角色变化、目标保护、篡改、过期与未知结果不重放，不执行真实管理操作。
+
+白名单解除复用 `GET /restrict_chat_setting` 的真实成员限制项及 `POST` 的 `op: del`；黑名单申请拒绝复用当前 `join_request_list` 和 `approval_join_request/{member_openid}` 的真实申请 ID。列表合同没有处理状态字段，代码只证明当前列表精确匹配，并排除已自动批准标记；不以推测补出“待审”状态。Bot/成员/限制/申请 GET 的具体当前页面均规定 30 QPM，新增按 API 类别的本机保守限流；源码和合同哈希沿用机器清单中的真实页面。此处没有新增全群限制写入或跨频道入群审批能力。

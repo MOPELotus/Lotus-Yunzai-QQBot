@@ -5,13 +5,15 @@ import {webhookKeys} from "./webhook.ts";
 import type {QqBotMessage} from "./protocol.ts";
 import type {QqBotModerationAction,QqBotModerationPolicy,QqBotModerationGrant} from "./moderation-grants.ts";
 async function fixture(scene:"group"|"guild"="group"){
- const scopeOperations=scene==="group"?["group.bot-state","group.member","group.mute-members","group.remove-members"] as const:["guild.self","guild.member","guild.mute-member","guild.remove-member"] as const;
+ const scopeOperations=scene==="group"?["group.bot-state","group.member","group.mute-members","group.remove-members","group.mute-status","group.join-requests","group.approve-join"] as const:["guild.self","guild.member","guild.mute-member","guild.remove-member"] as const;
  const config={instance:"moderation",appId:"123",appSecret:"synthetic-moderation",transport:"webhook" as const,guild:"public" as const,scopeOperations};
- const calls:{path:string;method:string;body:unknown}[]=[],roles={issuer:"admin",bot:"admin",target:"member"},control={unknown:false};let message:QqBotMessage|undefined;
+ const calls:{path:string;method:string;body:unknown}[]=[],roles={issuer:"admin",bot:"admin",target:"member"},control={unknown:false,muted:true,request:true,approved:false,wrongRequest:false};let message:QqBotMessage|undefined;
  const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
   const path=new URL(String(input)).pathname;if(path.includes("getAppAccessToken"))return Response.json({access_token:"synthetic",expires_in:7200});
   const method=String(init?.method);calls.push({path,method,body:init?.body?JSON.parse(String(init.body)):undefined});
   if(method!=="GET"){if(control.unknown)throw Error("synthetic uncertain write");return scene==="guild"?new Response(null,{status:204}):Response.json(path.endsWith("batch_remove_members")?{remove_members_result:"success",fail_openids:[]}:{});}
+  if(path.endsWith("/restrict_chat_setting"))return Response.json({global_rule:{mode:"none"},members:control.muted?[{member_openid:"subject",mute_expire_at:new Date(Date.now()+60000).toISOString()}]:[]});
+  if(path.endsWith("/join_request_list"))return Response.json({list:control.request?[{member_openid:"subject",username:"name",join_request_id:control.wrongRequest?"other":"real-request",...(control.approved&&{auto_approved:{strategy_id:"already"}})}]:[],next_cursor:""});
   if(path==="/users/@me")return Response.json({id:"bot",bot:true});
   if(path.endsWith("/bot_state"))return Response.json({member_openid:"bot",member_role:roles.bot,allow_proactive_msg:false});
   const id=path.split("/").at(-1)!,role=id==="issuer"?roles.issuer:id==="bot"?roles.bot:roles.target;
@@ -72,4 +74,40 @@ test("policy expiry and five-minute subject-grant expiry require real renewal ra
   Date.now=()=>grant.expiresAt+1;expect((await f.gateway.executeModerationGrant(grant,expected,f.stop.signal)).status).toBe("rejected");
   Date.now=()=>policy.expiresAt+1;expect(await f.gateway.deriveModerationGrant(policy,expected,f.stop.signal)).toBeUndefined();expect(f.calls.filter(c=>c.method!=="GET")).toHaveLength(0);
  }finally{Date.now=originalNow;await f.close();}
+});
+
+test("unmute is a distinct bound action, checks actual current mute membership and sends only op del",async()=>{
+ const f=await fixture();try{
+  const policy=(await f.gateway.issueModerationPolicy(f.route,{actions:[{type:"unmute"}],authority:"a",expiresAt:Date.now()+86400_000},f.stop.signal))!;
+  const expected={...options({type:"unmute"}),authority:"a"},grant=(await f.gateway.deriveModerationGrant(policy,expected,f.stop.signal))!;expect(grant).toBeDefined();
+  f.control.muted=false;expect((await f.gateway.executeModerationGrant(grant,expected,f.stop.signal)).status).toBe("rejected");expect(f.calls.filter(c=>c.method!=="GET")).toHaveLength(0);
+  f.control.muted=true;expect((await f.gateway.executeModerationGrant(grant,expected,f.stop.signal)).status).toBe("ok");expect(f.calls.at(-1)).toEqual({path:"/v2/groups/group/restrict_chat_setting",method:"POST",body:{members:[{op:"del",member_openid:"subject"}]}});
+ }finally{await f.close();}
+});
+test("decline join signs exact request id and rechecks the actual listed request before one safe refusal",async()=>{
+ const f=await fixture();try{
+  const policy=(await f.gateway.issueModerationPolicy(f.route,{actions:[{type:"decline-join"}],authority:"a",expiresAt:Date.now()+86400_000},f.stop.signal))!;
+  const expected={...options({type:"decline-join"}),authority:"a",requestId:"real-request"},grant=(await f.gateway.deriveModerationGrant(policy,expected,f.stop.signal))!;expect(grant).toBeDefined();
+  expect((await f.gateway.executeModerationGrant(grant,{...expected,requestId:"other-request"},f.stop.signal)).status).toBe("rejected");
+  f.control.approved=true;expect((await f.gateway.executeModerationGrant(grant,expected,f.stop.signal)).status).toBe("rejected");f.control.approved=false;
+  f.control.request=false;expect((await f.gateway.executeModerationGrant(grant,expected,f.stop.signal)).status).toBe("rejected");f.control.request=true;
+  expect((await f.gateway.executeModerationGrant(grant,expected,f.stop.signal)).status).toBe("ok");expect(f.calls.at(-1)).toEqual({path:"/v2/groups/group/approval_join_request/subject",method:"POST",body:{op:"decline",join_request_id:"real-request"}});expect(f.calls.filter(c=>c.method!=="GET")).toHaveLength(1);
+ }finally{await f.close();}
+});
+test("signed policy polling uses only its allowed source, current authority and actual native admin reads",async()=>{
+ const f=await fixture();try{
+  const policy=(await f.gateway.issueModerationPolicy(f.route,{actions:[{type:"unmute"},{type:"decline-join"}],authority:"a",expiresAt:Date.now()+86400_000},f.stop.signal))!;
+  expect((await f.gateway.readModerationPolicy(policy,{type:"group.mute-status",authority:"a"},f.stop.signal)).status).toBe("ok");
+  expect((await f.gateway.readModerationPolicy(policy,{type:"group.join-requests",authority:"a",limit:20},f.stop.signal)).status).toBe("ok");
+  expect((await f.gateway.readModerationPolicy(policy,{type:"group.mute-status",authority:"stale"},f.stop.signal)).status).toBe("rejected");
+  f.roles.issuer="member";expect((await f.gateway.readModerationPolicy(policy,{type:"group.mute-status",authority:"a"},f.stop.signal)).status).toBe("rejected");expect(f.calls.filter(c=>c.method!=="GET")).toHaveLength(0);
+ }finally{await f.close();}
+});
+
+test("guild unmute maps explicit zero duration while join approval is never projected onto guilds",async()=>{
+ const f=await fixture("guild");try{
+  expect(await f.gateway.issueModerationPolicy(f.route,{actions:[{type:"decline-join"}],authority:"a",expiresAt:Date.now()+86400_000},f.stop.signal)).toBeUndefined();
+  const policy=(await f.gateway.issueModerationPolicy(f.route,{actions:[{type:"unmute"}],authority:"a",expiresAt:Date.now()+86400_000},f.stop.signal))!,expected={...options({type:"unmute"}),authority:"a"},grant=(await f.gateway.deriveModerationGrant(policy,expected,f.stop.signal))!;
+  expect((await f.gateway.executeModerationGrant(grant,expected,f.stop.signal)).status).toBe("ok");expect(f.calls.at(-1)).toEqual({path:"/guilds/guild/members/subject/mute",method:"PATCH",body:{mute_seconds:"0"}});
+ }finally{await f.close();}
 });

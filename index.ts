@@ -12,4 +12,4 @@ export type {QqBotGuildMuteGrant,QqBotGuildMuteOptions} from "./guild-mute-grant
 
 export type {QqBotJoinedGuild,QqBotGuildDiscoveryResult} from "./guild-discovery.ts";
 
-export type {QqBotModerationPolicy,QqBotModerationPolicyOptions,QqBotModerationAction,QqBotModerationGrant,QqBotModerationActionOptions} from "./moderation-grants.ts";
+export type {QqBotModerationPolicy,QqBotModerationPolicyOptions,QqBotModerationAction,QqBotModerationGrant,QqBotModerationActionOptions,QqBotModerationReadOptions} from "./moderation-grants.ts";
