@@ -131,7 +131,7 @@ export async function runGroupOperation(groupId: string, input: QqBotGroupOperat
   } else if (input.type==="group.bot-state" || input.type==="group.member") {
     if (!opaqueId(data.member_openid) || !role(data.member_role) || input.type==="group.member" && data.member_openid!==input.memberId ||
         data.bot!==undefined && typeof data.bot!=="boolean" || data.joined_at!==undefined && !timestamp(data.joined_at) ||
-        input.type==="group.member" && !text(data.username,1024,true) || input.type==="group.bot-state" && typeof data.allow_proactive_msg!=="boolean") return failed("unknown","protocol",status,code);
+        input.type==="group.member" && data.username!==undefined && !text(data.username,1024,true) || input.type==="group.bot-state" && typeof data.allow_proactive_msg!=="boolean") return failed("unknown","protocol",status,code);
   } else if (input.type==="group.mute-status") {
     const global=object(data.global_rule);
     if (!global || !["none","always","schedule"].includes(String(global.mode)) || !Array.isArray(data.members) || data.members.length>10000 ||

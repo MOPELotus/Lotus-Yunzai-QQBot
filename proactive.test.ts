@@ -105,3 +105,46 @@ test("proactive authorization, throttling and uncertain transport retain accurat
     }finally{await f.close();}
   }
 });
+
+test("signed durable targets permit only configured member revalidation after restart, never management writes",async()=>{
+  const first=await fixture("group");let target:QqBotProactiveTarget;
+  try{target=JSON.parse(JSON.stringify(first.gateway.createProactiveTarget(first.route)!));}finally{await first.close();}
+  const requests:{path:string;method?:string}[]=[];let role="admin";
+  const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+    const url=new URL(String(input));if(url.pathname.includes("getAppAccessToken"))return Response.json({access_token:"synthetic-access",expires_in:7200});
+    requests.push({path:url.pathname,method:init?.method});return Response.json({member_openid:"actor",member_role:role,bot:false});
+  })as typeof fetch;
+  const gateway=createQqBotGateway({...first.config,scopeOperations:["group.member","group.remove-members"]},{request}),c=new AbortController();
+  const running=gateway.start(async()=>{},c.signal);
+  try{
+    expect(await gateway.readMemberFromTarget(target!,"actor",c.signal)).toEqual({status:"ok",data:{member_openid:"actor",member_role:"admin",bot:false}});
+    role="member";expect(await gateway.readMemberFromTarget(target!,"actor",c.signal)).toMatchObject({status:"ok",data:{member_role:"member"}});
+    role="unknown-role";expect(await gateway.readMemberFromTarget(target!,"actor",c.signal)).toMatchObject({status:"unknown"});
+    expect(await gateway.readMemberFromTarget({...target!,conversation:{...target!.conversation,id:"other-group"}},"actor",c.signal)).toMatchObject({status:"rejected"});
+    expect(await gateway.readMemberFromTarget({...target!,scope:{...target!.scope,instance:"other"}},"actor",c.signal)).toMatchObject({status:"rejected"});
+    expect(await gateway.readMemberFromTarget(target!,{type:"group.remove-members",members:["actor"]} as unknown as string,c.signal)).toMatchObject({status:"rejected"});
+    expect(await gateway.scopeOperation({...target!,replyTo:"old-expired-message"},{type:"group.remove-members",members:["actor"]},c.signal)).toMatchObject({status:"rejected"});
+    expect(requests).toEqual(Array.from({length:3},()=>({path:"/v2/groups/group/members/actor",method:"GET"})));
+    c.abort();expect(await gateway.readMemberFromTarget(target!,"actor",c.signal)).toMatchObject({status:"rejected"});expect(requests).toHaveLength(3);
+  }finally{c.abort();await running;}
+  const disabled=createQqBotGateway({...first.config,scopeOperations:[]},{request}),off=new AbortController();const waiting=disabled.start(async()=>{},off.signal);
+  try{expect(await disabled.readMemberFromTarget(target!,"actor",off.signal)).toEqual({status:"unsupported"});expect(requests).toHaveLength(3);}
+  finally{off.abort();await waiting;}
+});
+
+test("durable guild member proof retains the signed source guild and preserves actual role changes",async()=>{
+  const first=await fixture("guild");let target:QqBotProactiveTarget;
+  try{target=JSON.parse(JSON.stringify(first.gateway.createProactiveTarget(first.route)!));}finally{await first.close();}
+  const paths:string[]=[];let roles=["2"];
+  const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+    const url=new URL(String(input));if(url.pathname.includes("getAppAccessToken"))return Response.json({access_token:"synthetic-access",expires_in:7200});
+    expect(init?.method).toBe("GET");paths.push(url.pathname);return Response.json({user:{id:"actor",username:"Synthetic"},roles});
+  })as typeof fetch;
+  const gateway=createQqBotGateway({...first.config,scopeOperations:["guild.member"]},{request}),c=new AbortController();const running=gateway.start(async()=>{},c.signal);
+  try{
+    expect(await gateway.readMemberFromTarget(target!,"actor",c.signal)).toMatchObject({status:"ok",data:{user:{id:"actor"},roles:["2"]}});
+    roles=["1"];expect(await gateway.readMemberFromTarget(target!,"actor",c.signal)).toMatchObject({status:"ok",data:{roles:["1"]}});
+    expect(await gateway.readMemberFromTarget({...target!,conversation:{kind:"channel",transportKind:"guild",id:target!.conversation.id,parentId:"other-guild"}},"actor",c.signal)).toMatchObject({status:"rejected"});
+    expect(paths).toEqual(["/guilds/guild/members/actor","/guilds/guild/members/actor"]);
+  }finally{c.abort();await running;}
+});
