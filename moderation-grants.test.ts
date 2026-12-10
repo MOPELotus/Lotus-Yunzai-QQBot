@@ -152,6 +152,6 @@ test("uncertain or provider-rejected incoming recall attempts are never automati
 test("administrator message recall is explicitly disabled by default and validates its boolean gate",async()=>{
  const config={instance:"off",appId:"123",appSecret:"synthetic-off",transport:"webhook" as const};
  expect(parseQqBotConfig(config).moderationRecall).toBeUndefined();expect(()=>parseQqBotConfig({...config,moderationRecall:"true"})).toThrow();
- const gateway=createQqBotGateway(config,{request:(async()=>{throw Error("must not call");})as typeof fetch}),stop=new AbortController(),run=gateway.start(async()=>{},stop.signal);
+ const gateway=createQqBotGateway(config,{request:(async()=>{throw Error("must not call");})as unknown as typeof fetch}),stop=new AbortController(),run=gateway.start(async()=>{},stop.signal);
  try{expect((await gateway.recallModeratedMessage({}as QqBotModerationPolicy,{}as never,{authority:"a"},stop.signal)).status).toBe("unsupported");}finally{stop.abort();await run;}
 });
