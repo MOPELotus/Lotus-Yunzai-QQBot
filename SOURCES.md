@@ -60,3 +60,5 @@
 全体提及采用当前[频道消息格式](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/message/format.html) 明确的出站 `@everyone` 合同。[群消息模型](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_message_create.html) 的 `<@all>` 描述入站替换；未将这一描述推定为群出站合同。当前未接反应事件（没有对应既有宿主业务），消息删除事件的当前独立负载合同仍待核；不据仅有事件名称猜字段。
 
 头像字段采用当前 `GROUP_AT_MESSAGE_CREATE`、`GROUP_MESSAGE_CREATE`、`C2C_MESSAGE_CREATE` 的 Author 及频道 User 模型；只保留真实 `avatar`，不把群成员查询缺少的头像补成虚构字段。引用消息 GET 参考官方 [Node SDK 获取指定消息](https://bot.q.qq.com/wiki/develop/nodesdk/message/get_message_of_id.html) 与 [Go SDK 获取指定消息](https://bot.q.qq.com/wiki/develop/gosdk/api/message/get_message.html) 的子频道/消息参数合同，固定 `/channels/{channel_id}/messages/{message_id}`，仅用于当前原生引用。相关公开资源哈希和抓取时间见机器清单；返回包可为 Message 本体或文档所列 `message` 包装，二者均校验实际范围，不把 SDK 包装当作跨会话读取许可。
+
+内部 `onLifecycle` 复用上述已证实的原生事件，不新增事件合同、订阅位或被动发送资格。它与用户通知开关分离，供宿主持久保存真实退群/拒收状态；离线验证覆盖通知类别关闭时的签名 Webhook 状态投递，以及宿主重载持久撤销记录后拒绝旧目标。该测试不把适配器内存状态称为已跨进程持久化。

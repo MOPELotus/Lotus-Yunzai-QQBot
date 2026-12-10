@@ -62,3 +62,9 @@ export function parseQqBotNotice(type:string,input:unknown,config:QqBotConfig,ev
   }
   return n;
 }
+
+/** Internal revocation/state events; receiving one never grants permission to notify users. */
+export function isQqBotLifecycleNotice(notice:QqBotNotice):boolean{
+  return ["GROUP_DEL_ROBOT","GROUP_MSG_REJECT","GROUP_MSG_RECEIVE","FRIEND_DEL","C2C_MSG_REJECT","C2C_MSG_RECEIVE",
+    "GUILD_DELETE","CHANNEL_DELETE","GROUP_MEMBER_REMOVE","GUILD_MEMBER_REMOVE","GUILD_MEMBER_UPDATE"].includes(notice.type);
+}

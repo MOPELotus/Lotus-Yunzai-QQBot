@@ -50,3 +50,29 @@ test("signed webhook notices are deduplicated, opt-in, and immediately revoke ol
  const off=createQqBotGateway({...config,noticeGroups:[]},{onNotice:n=>{notices.push(n);}}),stop=new AbortController();const run=off.start(async()=>{},stop.signal);
  try{expect(notices).toHaveLength(4);}finally{stop.abort();await run;}
 });
+
+test("internal lifecycle reaches durable host state with notification categories disabled and survives a simulated restart",async()=>{
+ let saved="[]",notifications=0;const internal:string[]=[],messages:QqBotMessage[]=[];let writes=0;
+ const request=(async(input:URL|RequestInfo)=>{if(new URL(String(input)).pathname.includes("getAppAccessToken"))return Response.json({access_token:"synthetic",expires_in:7200});writes++;return Response.json({id:"receipt"});}) as typeof fetch;
+ const localConfig={...config,noticeGroups:[]};
+ const gateway=createQqBotGateway(localConfig,{request,onNotice:()=>{notifications++;},onLifecycle:notice=>{
+  internal.push(notice.type);if(notice.type==="GROUP_DEL_ROBOT"&&notice.conversation)saved=JSON.stringify([notice.conversation.id]);
+ }}),stop=new AbortController(),run=gateway.start(async m=>{messages.push(m);},stop.signal);
+ const emit=async(type:string,d:unknown,id:string)=>{const ts=String(Math.floor(Date.now()/1000)),raw=JSON.stringify({op:0,t:type,d,id});expect((await gateway.handleWebhook(new Request("http://localhost/",{method:"POST",body:raw,headers:{"x-bot-appid":config.appId,"x-signature-timestamp":ts,"x-signature-ed25519":sign(null,Buffer.from(ts+raw),webhookKeys(config.appSecret).privateKey).toString("hex")}}))).status).toBe(200);await Bun.sleep(1);};
+ let target:ReturnType<typeof gateway.createProactiveTarget>;
+ try{
+  await emit("GROUP_AT_MESSAGE_CREATE",{id:"subscribe",timestamp:new Date().toISOString(),content:"subscribe",group_openid:"g",author:{member_openid:"u"}},"trigger");target=gateway.createProactiveTarget({...messages[0]!,replyTo:"subscribe"});expect(target).toBeDefined();
+  await emit("GROUP_MEMBER_ADD",{group_openid:"g",member_openid:"u",timestamp:100},"join");expect(internal).toHaveLength(0);
+  await emit("GROUP_MEMBER_REMOVE",{group_openid:"g",member_openid:"u",timestamp:101},"leave");
+  await emit("GROUP_DEL_ROBOT",{group_openid:"g",op_member_openid:"u",timestamp:102},"removed");
+  expect(internal).toEqual(["GROUP_MEMBER_REMOVE","GROUP_DEL_ROBOT"]);expect(notifications).toBe(0);expect(writes).toBe(0);
+ }finally{stop.abort();await run;}
+ // The trusted host persists this state; the SDK does not pretend an HMAC target carries revocation history.
+ const durableBlocked=new Set<string>(JSON.parse(saved));
+ const restart=createQqBotGateway(localConfig,{request}),end=new AbortController(),restarted=restart.start(async()=>{},end.signal);
+ try{
+  const deliver=async()=>durableBlocked.has(target!.conversation.id)?{status:"rejected"}:restart.sendProactive(target!,[{type:"text",text:"must remain revoked"}],end.signal);
+  expect((await deliver()).status).toBe("rejected");expect(writes).toBe(0);
+ }finally{end.abort();await restarted;}
+ expect(qqBotIntents({...localConfig,noticeGroups:[]})).toBe(qqBotIntents({...localConfig}));
+});

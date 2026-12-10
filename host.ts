@@ -1,4 +1,4 @@
-import {parseQqBotNotice,noticeGroup,type QqBotNotice} from "./notices.ts";
+import {parseQqBotNotice,noticeGroup,isQqBotLifecycleNotice,type QqBotNotice} from "./notices.ts";
 import type {QqBotScopeOperation,QqBotScopeOperationResult} from "./scope-operations.ts";
 import type {QqBotMemberListResult} from "./members.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -21,6 +21,8 @@ export interface QqBotDependencies {
   readonly request?: typeof fetch;
   readonly connectWebSocket?: QqBotSocketFactory;
   readonly onInteraction?: (event: QqBotInteraction, signal: AbortSignal, reply: QqBotInteractionReply) => Promise<0 | 1 | 2 | 3 | 4 | 5> | 0 | 1 | 2 | 3 | 4 | 5;
+  /** Internal persistence only: no notification opt-in or new provider intents are implied. */
+  readonly onLifecycle?: (notice: QqBotNotice, signal: AbortSignal) => void | Promise<void>;
   readonly onNotice?: (notice: QqBotNotice, signal: AbortSignal) => void | Promise<void>;
   readonly onReceiveError?: (error: unknown) => void;
 }
@@ -67,6 +69,8 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     if(notice){
       if(notice.eventId){if(noticeIds.has(notice.eventId))return;noticeIds.add(notice.eventId);if(noticeIds.size>4096)noticeIds.delete(noticeIds.values().next().value!);}
       applyNotice(notice);
+      if(isQqBotLifecycleNotice(notice)&&dependencies.onLifecycle)
+        void Promise.resolve().then(()=>{if(!active.aborted)return dependencies.onLifecycle!(notice,active);}).catch(error=>dependencies.onReceiveError?.(error));
       if(account.noticeGroups?.includes(noticeGroup(type)!)&&dependencies.onNotice)
         void Promise.resolve().then(()=>{if(!active.aborted)return dependencies.onNotice!(notice,active);}).catch(error=>dependencies.onReceiveError?.(error));
       return;
