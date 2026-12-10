@@ -41,13 +41,14 @@ test("batch sends individual messages in order with actual receipts in all four 
   }
 });
 
-test("group/C2C batch shares five passive attempts with ordinary sends and reports unattempted remainder",async()=>{
+test("group/C2C batch shares scene-specific passive attempts with ordinary sends and reports unattempted remainder",async()=>{
   for(const scene of ["group","c2c"]as const){
     const f=await fixture(scene);
     try{
       expect(await f.gateway.send(f.route,[{type:"text",text:"prior"}],f.c.signal)).toMatchObject({status:"accepted"});
       const result=await f.gateway.sendMany(f.route,rows(6),f.c.signal);
-      expect(result).toMatchObject({status:"partial",completed:4,remaining:2});expect(result.receipts).toHaveLength(4);expect(f.posted).toHaveLength(5);
+      const quota=scene==="c2c"?4:5;
+      expect(result).toMatchObject({status:"partial",completed:quota-1,remaining:7-quota});expect(result.receipts).toHaveLength(quota-1);expect(f.posted).toHaveLength(quota);
       expect(await f.gateway.sendMany(f.route,rows(1),f.c.signal)).toEqual({status:"rejected",completed:0,remaining:1,receipts:[]});
       const next=await f.deliver("new-user-trigger");
       expect(await f.gateway.sendMany(next,rows(2),f.c.signal)).toMatchObject({status:"complete",completed:2,remaining:0});

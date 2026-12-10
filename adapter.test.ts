@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { gatewayLocation, makeReply, sendReceipt } from "./api.ts";
 import { openingFrame } from "./gateway.ts";
-import { decodeQqBotLegacyConfig, messageRouteKey, parseQqBotMessage, pathFor, qqBotIntents, replyLifetime,
+import { decodeQqBotLegacyConfig, messageRouteKey, parseQqBotMessage, pathFor, qqBotIntents, replyLifetime, replyLimit,
   type QqBotConfig } from "./protocol.ts";
 
 const config: QqBotConfig = { instance: "sample", appId: "12345", appSecret: "synthetic",
@@ -25,7 +25,7 @@ test("routes every conversation through its actual QQ Open Platform endpoint", (
     ["C2C_MESSAGE_CREATE", { author: { user_openid: "user-opaque" } },
       "user-opaque", "/v2/users/user-opaque/messages", 60],
     ["GROUP_AT_MESSAGE_CREATE", { author: { member_openid: "member-opaque" }, group_openid: "group-opaque" },
-      "member-opaque", "/v2/groups/group-opaque/messages", 5],
+      "member-opaque", "/v2/groups/group-opaque/messages", 60],
     ["AT_MESSAGE_CREATE", { author: { id: "9007199254740993" }, channel_id: "channel-id", guild_id: "guild-id" },
       "9007199254740993", "/channels/channel-id/messages", 5],
     ["DIRECT_MESSAGE_CREATE", { author: { id: "9007199254740993" }, guild_id: "dm-session", src_guild_id: "guild-id" },
@@ -84,4 +84,11 @@ test("preserves the provider message receipt and separates uncertainty from reje
   expect(sendReceipt(420, { code: 22009 })).toEqual({ status: "rejected" });
   expect(sendReceipt(200, { code: 20007, id: "not-valid" })).toEqual({ status: "rejected" });
   expect(sendReceipt(504, { id: "not-valid" })).toEqual({ status: "unknown" });
+});
+
+
+test("current official limits distinguish C2C, group and channel passive replies",()=>{
+  expect(replyLimit({kind:"private",transportKind:"c2c",id:"user"})).toBe(4);
+  expect(replyLimit({kind:"group",transportKind:"group",id:"group"})).toBe(5);
+  expect(replyLimit({kind:"channel",transportKind:"guild",id:"channel",parentId:"guild"})).toBe(Infinity);
 });

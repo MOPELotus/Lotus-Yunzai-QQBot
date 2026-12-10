@@ -154,7 +154,11 @@ export function pathFor(conversation: QqBotConversation): string {
   }
 }
 export function replyLifetime(conversation: QqBotConversation): number {
-  return conversation.transportKind === "c2c" ? 60 * 60_000 : 5 * 60_000;
+  return ["c2c", "group"].includes(conversation.transportKind) ? 60 * 60_000 : 5 * 60_000;
+}
+
+export function replyLimit(conversation: QqBotConversation): number {
+  return conversation.transportKind === "c2c" ? 4 : conversation.transportKind === "group" ? 5 : Infinity;
 }
 
 function inboundParts(body: Readonly<Record<string, unknown>>, kind: QqBotConversation["transportKind"]) {

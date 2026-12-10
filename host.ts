@@ -1,6 +1,6 @@
 import { makeReply, QqBotApi, mediaByteLimit } from "./api.ts";
 import { runQqBotGateway, type QqBotSocketFactory } from "./gateway.ts";
-import { opaqueId, object, messageRouteKey, parseQqBotMessage, qqBotIntents, replyLifetime, validateConfig,
+import { opaqueId, object, messageRouteKey, parseQqBotMessage, qqBotIntents, replyLifetime, replyLimit, validateConfig,
   type QqBotConfig, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
 
 import { createQqBotWebhook } from "./webhook.ts";
@@ -101,14 +101,13 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     const known = observed.get(key(route, route.replyTo));
     if (!known || known.expires <= Date.now()) return { status: "rejected" };
     const { conversation, messageId } = known.message;
-    const v2 = conversation.transportKind === "c2c" || conversation.transportKind === "group";
-    if (v2 && known.sequence >= 5) return { status: "rejected" };
+    if (known.sequence >= replyLimit(conversation)) return { status: "rejected" };
     const content = makeReply(conversation, parts, account.allowedButtonSchemes);
     if (!content) return { status: "unsupported" };
     const receipt = await api.reply(conversation, messageId, ++known.sequence, content,
       AbortSignal.any([lifecycle, signal]));
     if (receipt.status === "accepted" && lifecycle && !lifecycle.aborted && !signal.aborted) {
-      sent.set(key(route, receipt.messageId), { conversation, expires: Date.now() + (v2 ? 120_000 : 24 * 60 * 60_000) });
+      sent.set(key(route, receipt.messageId), { conversation, expires: Date.now() + 120_000 });
       if (sent.size > 4096) sent.delete(sent.keys().next().value!);
       for (const part of parts) if (part.type === "keyboard" && "rows" in part) {
         for (const row of part.rows) for (const button of row.buttons) if (button.action.type === "callback") {
@@ -169,10 +168,9 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
         for (const part of parts) if ("bytes" in part) bytes += part.bytes.byteLength;
         if (bytes > mediaByteLimit) return result("unsupported");
       }
-      const v2 = ["c2c", "group"].includes(known.message.conversation.transportKind);
       const active = AbortSignal.any([lifecycle, signal]);
       for (const parts of messages) {
-        if (active.aborted || known.expires <= Date.now() || v2 && known.sequence >= 5) return result(completed ? "partial" : "rejected");
+        if (active.aborted || known.expires <= Date.now() || known.sequence >= replyLimit(known.message.conversation)) return result(completed ? "partial" : "rejected");
         // Official channel API is limited to five messages per second. This batch stays below that ceiling.
         if (completed && known.message.conversation.transportKind === "guild") {
           await new Promise<void>(resolve => {

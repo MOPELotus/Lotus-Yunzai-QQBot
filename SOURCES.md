@@ -17,3 +17,13 @@
 群聊 OpenID 提及核对同一固定版本的 `trans/text-chain.md`；单聊选图按钮核对 `trans/msg-btn.md` 的 `action.anchor`，跳转 scheme 仅按该页声明提供显式配置透传，不自行构造小程序地址。`type/video.md` 的支持表与 `post_messages.md` / 当前 SDK 的具体字段尚未形成频道视频上传合同，因此该项继续待核；频道音频、文件同样没有据此猜测新路由。
 
 `sendMany` 为本项目按序组合普通发送的机制，并非官方原生合并转发 API。被动消息窗口和单触发五次额度核对 `send-receive/send.md`，频道每秒五条限制核对 `post_messages.md`；逐条回执、停止和取消由本仓库实现，未扩展为主动推送权限。
+
+## 当前官网优先核对
+
+2026-12-10 发现文档已迁移至新路径。GitHub 文档主线仍停在 2025-04-21，旧路径重定向至起步页，因此其旧能力关闭说明不能替代当前官网。
+
+- [消息收发概述](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html)，页面更新 2026-11-17，核对四场景、主动/互动召回、被动窗口与次数、频控及撤回期限；抓取 HTML SHA256 `82bef36edcea8e06d9b3c998b146587bcdfbac7fcf85f9ebd6a7366509bf05c5`。
+- [发送单聊消息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_messages.post.html)，页面更新 2026-11-27，核对 `msg_id/event_id/is_wakeup` 及错误码；HTML SHA256 `68c38d83105525a99cd0f1e259db5b9026746eb4455edf7e4fae63e25287827d`。
+- [发送群消息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages.post.html)，页面更新 2026-11-27，核对群聊窗口、次数、参数及主动权限/频控错误码；HTML SHA256 `8d228056e1f7eb9c225bce6c25e41323a1eecf56c8709965ceec3e7a02426984`。
+
+当前限制为单聊 60 分钟/四次，群聊 60 分钟/默认五次，频道被动回复五分钟，四场景撤回两分钟。群聊另有条件满足时五十次的能力，本实现未据未验证身份条件自动放宽。当前官网还列出主动消息与单聊互动召回合同，具体权限须由账号实际响应确认；不再使用旧文档中的关闭公告断言所有场景都无法主动发送。
