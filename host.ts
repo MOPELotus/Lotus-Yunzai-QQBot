@@ -1,7 +1,7 @@
-import { makeReply, QqBotApi } from "./api.ts";
+import { makeReply, QqBotApi, mediaByteLimit } from "./api.ts";
 import { runQqBotGateway, type QqBotSocketFactory } from "./gateway.ts";
 import { opaqueId, object, messageRouteKey, parseQqBotMessage, qqBotIntents, replyLifetime, validateConfig,
-  type QqBotConfig, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
+  type QqBotConfig, type QqBotMessage, type QqBotOutgoingPart, type QqBotReceipt, type QqBotRoute, type QqBotRecallResult, type QqBotBatchReceipt, type QqBotConversation, type QqBotButton, type QqBotInteraction } from "./protocol.ts";
 
 import { createQqBotWebhook } from "./webhook.ts";
 
@@ -95,6 +95,31 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     }
     if (!signal.aborted) await api.acknowledgeInteraction(eventId, code, signal);
   }
+  async function send(route: QqBotRoute, parts: readonly QqBotOutgoingPart[], signal: AbortSignal): Promise<QqBotReceipt> {
+    if (!lifecycle || lifecycle.aborted || signal.aborted || !online) return { status: "unknown" };
+    if (!route.replyTo) return { status: "unsupported" };
+    const known = observed.get(key(route, route.replyTo));
+    if (!known || known.expires <= Date.now()) return { status: "rejected" };
+    const { conversation, messageId } = known.message;
+    const v2 = conversation.transportKind === "c2c" || conversation.transportKind === "group";
+    if (v2 && known.sequence >= 5) return { status: "rejected" };
+    const content = makeReply(conversation, parts, account.allowedButtonSchemes);
+    if (!content) return { status: "unsupported" };
+    const receipt = await api.reply(conversation, messageId, ++known.sequence, content,
+      AbortSignal.any([lifecycle, signal]));
+    if (receipt.status === "accepted" && lifecycle && !lifecycle.aborted && !signal.aborted) {
+      sent.set(key(route, receipt.messageId), { conversation, expires: Date.now() + (v2 ? 120_000 : 24 * 60 * 60_000) });
+      if (sent.size > 4096) sent.delete(sent.keys().next().value!);
+      for (const part of parts) if (part.type === "keyboard" && "rows" in part) {
+        for (const row of part.rows) for (const button of row.buttons) if (button.action.type === "callback") {
+          callbacks.set(interactionKey(route, button.id, button.action.data), {route,button:structuredClone(button),
+            messageId:receipt.messageId,expires:Date.now()+5*60_000});
+          if (callbacks.size>2048) callbacks.delete(callbacks.keys().next().value!);
+        }
+      }
+    }
+    return receipt;
+  }
   const webhook = createQqBotWebhook(account.appId, account.appSecret, dispatch);
   return {
     async handleWebhook(request: Request): Promise<Response> {
@@ -128,30 +153,41 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
         callbacks.clear(); interactions.clear();
       }
     },
-    async send(route: QqBotRoute, parts: readonly QqBotOutgoingPart[], signal: AbortSignal): Promise<QqBotReceipt> {
-      if (!lifecycle || lifecycle.aborted || signal.aborted || !online) return { status: "unknown" };
-      if (!route.replyTo) return { status: "unsupported" };
+    send,
+    async sendMany(route: QqBotRoute, messages: readonly (readonly QqBotOutgoingPart[])[], signal: AbortSignal): Promise<QqBotBatchReceipt> {
+      const total = Array.isArray(messages) ? messages.length : 0;
+      const receipts: QqBotReceipt[] = [];
+      let completed = 0;
+      const result = (status: QqBotBatchReceipt["status"]): QqBotBatchReceipt => ({ status, receipts, completed, remaining: total - receipts.length });
+      if (!Array.isArray(messages) || total < 1 || total > 100) return result("unsupported");
+      if (!lifecycle || lifecycle.aborted || signal.aborted || !online || !route.replyTo) return result("rejected");
       const known = observed.get(key(route, route.replyTo));
-      if (!known || known.expires <= Date.now()) return { status: "rejected" };
-      const { conversation, messageId } = known.message;
-      const v2 = conversation.transportKind === "c2c" || conversation.transportKind === "group";
-      if (v2 && known.sequence >= 5) return { status: "rejected" };
-      const content = makeReply(conversation, parts, account.allowedButtonSchemes);
-      if (!content) return { status: "unsupported" };
-      const receipt = await api.reply(conversation, messageId, ++known.sequence, content,
-        AbortSignal.any([lifecycle, signal]));
-      if (receipt.status === "accepted" && lifecycle && !lifecycle.aborted && !signal.aborted) {
-        sent.set(key(route, receipt.messageId), { conversation, expires: Date.now() + (v2 ? 120_000 : 24 * 60 * 60_000) });
-        if (sent.size > 4096) sent.delete(sent.keys().next().value!);
-        for (const part of parts) if (part.type === "keyboard" && "rows" in part) {
-          for (const row of part.rows) for (const button of row.buttons) if (button.action.type === "callback") {
-            callbacks.set(interactionKey(route, button.id, button.action.data), {route,button:structuredClone(button),
-              messageId:receipt.messageId,expires:Date.now()+5*60_000});
-            if (callbacks.size>2048) callbacks.delete(callbacks.keys().next().value!);
-          }
-        }
+      if (!known || known.expires <= Date.now()) return result("rejected");
+      let bytes = 0;
+      for (const parts of messages) {
+        if (!Array.isArray(parts) || !parts.length || parts.length > 128 || !makeReply(known.message.conversation, parts, account.allowedButtonSchemes)) return result("unsupported");
+        for (const part of parts) if ("bytes" in part) bytes += part.bytes.byteLength;
+        if (bytes > mediaByteLimit) return result("unsupported");
       }
-      return receipt;
+      const v2 = ["c2c", "group"].includes(known.message.conversation.transportKind);
+      const active = AbortSignal.any([lifecycle, signal]);
+      for (const parts of messages) {
+        if (active.aborted || known.expires <= Date.now() || v2 && known.sequence >= 5) return result(completed ? "partial" : "rejected");
+        // Official channel API is limited to five messages per second. This batch stays below that ceiling.
+        if (completed && known.message.conversation.transportKind === "guild") {
+          await new Promise<void>(resolve => {
+            const done = () => { clearTimeout(timer); active.removeEventListener("abort", done); resolve(); };
+            const timer = setTimeout(done, 250); active.addEventListener("abort", done, { once:true });
+            if (active.aborted) done();
+          });
+          if (active.aborted) return result("partial");
+        }
+        const receipt = await send(route, parts, active);
+        receipts.push(receipt);
+        if (receipt.status !== "accepted") return result(receipt.status === "unknown" ? "unknown" : completed ? "partial" : receipt.status);
+        completed++;
+      }
+      return result("complete");
     },
     async recall(route: QqBotRoute, messageId: string, signal: AbortSignal): Promise<QqBotRecallResult> {
       if (!lifecycle || lifecycle.aborted || signal.aborted || !online) return "rejected";

@@ -77,6 +77,15 @@ export interface QqBotRoute {
 export type QqBotReceipt = { readonly status: "accepted"; readonly messageId: string; readonly timestamp?: string | number } |
   { readonly status: "rejected" | "unsupported" | "unknown" };
 
+export interface QqBotBatchReceipt {
+  readonly status: "complete" | "partial" | "rejected" | "unknown" | "unsupported";
+  /** In order, including any final non-accepted attempt. IDs always belong to real individual receipts. */
+  readonly receipts: readonly QqBotReceipt[];
+  readonly completed: number;
+  /** Messages not attempted; an unknown attempt is not included and must not be replayed. */
+  readonly remaining: number;
+}
+
 const identifier = /^[a-z][a-z0-9-]{0,47}$/u;
 export const opaqueId = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 && value.length <= 512 &&

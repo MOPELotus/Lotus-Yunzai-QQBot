@@ -12,6 +12,7 @@ Lotus-Yunzai · QQBot 协议适配器。使用 Bun 与 TypeScript 接入 QQ 开�
 - 回复：四种会话的文字、PNG/JPEG 图片、Markdown 和模板或自定义按钮；群聊及单聊还提供音频、MP4 视频和文件的二进制上传机制。仅回复本实例已观察到且未过期的消息；群聊及单聊每条触发消息最多五次回复。
 - 群聊提及保留成员 OpenID，按官方内嵌标签发送并转义属性。指令按钮可设置 `anchor: 1` 唤起选图器，仅允许单聊，需手机 QQ 8983 及以上；该字段按官方规则优先于 `enter`，未经客户端实测。
 - 媒体来源仅接收宿主传入的字节，不读取任意路径或远程 URL。单条回复最多一个媒体；本地限制为 64MiB，超过 5MiB 使用准备、分片上传及完成接口；这些数值是本实现的限制。分片存储请求不携带 Bot 访问令牌。
+- 批量：`sendMany` 顺序发送多条普通消息，不冒充平台原生合并转发。先检查全部格式，每批最多 100 条、媒体合计 64MiB；频道批量间隔 250ms。群聊/单聊与普通发送共用每条触发消息的五次被动回复额度，超额明确返回部分完成及剩余数量。
 - 消息撤回：四种会话均接入 DELETE 接口，仅接受本实例缓存的成功发送回执；群聊和单聊限两分钟内。其他会话的回执最多缓存一天；实际仍由官方权限及接口结果决定。结果未知时不自动重发。
 - 按钮回调：显式启用 `interactions` 后，将本实例已发送的自定义按钮事件交给 `onInteraction`，保留账号、会话和操作人标识；指定用户权限在本地核对，管理员与身份组权限交由宿主继续判断。不把按钮数据自动执行为命令，拒绝未知、跨会话和重复事件。回调处理限制两秒，宿主应遵守取消信号。
 - 频道和频道私信的音频、视频、文件，以及合并转发、平台未提供的消息格式未实现；返回 `unsupported`，不能当作发送成功。按钮跳转默认仅接受无凭据的 HTTP/HTTPS URL；管理员可通过 `allowedButtonSchemes` 显式允许其他客户端 scheme，适配器只透传且不打开链接，不构造或猜测小程序地址，禁止 `javascript`、`data`、`file` 等 scheme。
@@ -33,16 +34,21 @@ const running = gateway.start(receiveMessage, abortController.signal);
 const receipt = await gateway.send(route, outgoingParts, abortController.signal);
 // 只能撤回本实例接受的发送回执，保持原始会话路由。
 if (receipt.status === "accepted") await gateway.recall(route, receipt.messageId, abortController.signal);
+// 批量按顺序发送，保留每条实际回执，不生成合并消息 ID。
+const batch = await gateway.sendMany(route, outgoingMessages, abortController.signal);
+// 只有 batch.status === "complete" 才表示本批全部成功。
 // Webhook 模式：将对应实例回调路径的原始 Request 直接传入。
 const response = await gateway.handleWebhook(request);
 // 退出：abortController.abort(); await running;
 ```
 
-配置字段：`instance`、`appId`、`appSecret` 为必填；`transport` 为 `ws`（默认）或 `webhook`；可选 `sandbox`、`groupAndPrivate`、`guild`（`public` / `private` / `off`）、`guildDirect` 、`interactions`（默认关闭）和 `allowedButtonSchemes`（默认空数组）。WebSocket 与 Webhook 应按官方平台为应用开放的接入方式选择；Webhook 的公网 HTTPS 地址、反向代理和实例路径由宿主管理。
+配置字段：`instance`、`appId`、`appSecret` 为必填；`transport` 为 `ws`（默认）或 `webhook`；可选 `sandbox`、`groupAndPrivate`、`guild`（`public` / `private` / `off`）、`guildDirect`、`interactions`（默认关闭）和 `allowedButtonSchemes`（默认空数组）。WebSocket 与 Webhook 应按官方平台为应用开放的接入方式选择；Webhook 的公网 HTTPS 地址、反向代理和实例路径由宿主管理。
 
 Webhook 必须保留原始请求体，不能先解析再重新序列化。无签名的地址验证只接受有界的字母、数字、下划线及连字符 token；普通事件必须有有效签名。实际回调仍需官方平台验证。
 
-`createQqBotGateway` 可选依赖参数支持注入 `request`、`connectWebSocket` 、`onReceiveError` 和 `onInteraction`，供离线验证与宿主诊断使用。诊断不应记录凭据或完整事件内容。
+`createQqBotGateway` 可选依赖参数支持注入 `request`、`connectWebSocket`、`onReceiveError` 和 `onInteraction`，供离线验证与宿主诊断使用。诊断不应记录凭据或完整事件内容。
+
+`sendMany` 返回 `{ status, receipts, completed, remaining }`。`receipts` 按顺序保留各条实际回执，`completed` 仅统计已确认成功；`remaining` 仅表示未尝试项，不含最终失败或结果未知的那一次尝试。`status` 为 `complete`、`partial`、`rejected`、`unsupported` 或 `unknown`；遇到非成功回执立即停止，不重发未知结果。宿主应分别展示已完成和未完成项，继续发送需要新的有效用户触发，不能在原触发额度耗尽后静默推送。
 
 ## 开发验证
 
