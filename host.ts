@@ -1,3 +1,4 @@
+import {createQqBotGuildMuteGrants,type QqBotGuildMuteGrant,type QqBotGuildMuteOptions} from "./guild-mute-grants.ts";
 import {parseQqBotNotice,noticeGroup,isQqBotLifecycleNotice,type QqBotNotice} from "./notices.ts";
 import type {QqBotScopeOperation,QqBotScopeOperationResult} from "./scope-operations.ts";
 import type {QqBotMemberListResult} from "./members.ts";
@@ -202,6 +203,8 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     rememberReceipt(route, parts, receipt, signal, conversation);
     return receipt;
   }
+  const muteGrants=createQqBotGuildMuteGrants(account,(conversation,operation,signal)=>api.scopeOperation(conversation,operation,signal),
+    conversation=>!!lifecycle&&!lifecycle.aborted&&online&&!blockedDestination(conversation));
   const webhook = createQqBotWebhook(account.appId, account.appSecret, dispatch);
   return {
     async handleWebhook(request: Request): Promise<Response> {
@@ -253,6 +256,15 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if (!membership) return empty("unsupported");
       const result=await api.members(membership,AbortSignal.any([lifecycle,signal]));
       return {...result,scope,conversation};
+    },
+    async issueGuildMuteGrant(route:QqBotRoute,options:QqBotGuildMuteOptions,signal:AbortSignal):Promise<QqBotGuildMuteGrant|undefined>{
+      if(!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo)return;
+      const known=observed.get(key(route,route.replyTo));if(!known||known.expires<=Date.now())return;
+      return muteGrants.issue(known.message,options,AbortSignal.any([lifecycle,signal]));
+    },
+    async executeGuildMuteGrant(grant:QqBotGuildMuteGrant,options:QqBotGuildMuteOptions,signal:AbortSignal):Promise<QqBotScopeOperationResult>{
+      if(!lifecycle||lifecycle.aborted||!online||signal.aborted)return {status:"rejected",failure:{stage:"authorization",reason:"cancelled-or-offline"}};
+      return muteGrants.execute(grant,options,AbortSignal.any([lifecycle,signal]));
     },
     async readMessage(route:QqBotRoute,messageId:string,signal:AbortSignal):Promise<QqBotReadMessageResult>{
       if(!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo||!opaqueId(messageId))return {status:"rejected"};
