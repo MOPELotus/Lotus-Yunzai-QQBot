@@ -1,8 +1,25 @@
+import { isIP } from "node:net";
 import { opaqueId, isCustomButtonScheme, type QqBotButton, type QqBotConversation, type QqBotKeyboardPart,
-  type QqBotMarkdownPart } from "./protocol.ts";
+  type QqBotMarkdownPart, type QqBotLinkCardPart } from "./protocol.ts";
 
 export interface WireMarkdown { readonly content?: string; readonly custom_template_id?: string;
   readonly params?: readonly { readonly key: string; readonly values: readonly string[] }[] }
+export interface WireLinkCard { readonly type: "tuwen"; readonly content: {
+  readonly title: string; readonly description: string; readonly url: string; readonly pic_url: string;
+} }
+function cardUrl(input: unknown): string | undefined {
+  if (typeof input !== "string" || input.length > 1024 || input.trim() !== input || /[\p{Cc}\p{Cf}]/u.test(input)) return;
+  const url = URL.parse(input);
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.port || url.href.length > 1024 || !url.hostname.includes(".") ||
+      isIP(url.hostname) || /(?:^|\.)(?:localhost|local|internal|test)$/iu.test(url.hostname)) return;
+  return url.href;
+}
+export function linkCard(part: QqBotLinkCardPart): WireLinkCard | undefined {
+  if (!bounded(part.title,50) || !bounded(part.description,200)) return;
+  const url=cardUrl(part.url), image=cardUrl(part.imageUrl); if (!url || !image) return;
+  return {type:"tuwen",content:{title:part.title,description:part.description,url,pic_url:image}};
+}
+
 export interface WireButton {
   readonly id: string;
   readonly group_id?: string;

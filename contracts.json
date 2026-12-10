@@ -1,0 +1,312 @@
+{
+  "schemaVersion": 1,
+  "documentationBundle": "v1.54.0",
+  "sources": [
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_approval_join_request_member_openid.post.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "8/11/2026, 12:53:33 PM",
+      "sha256": "28b2a546045bd1d4c1beb92c255a6debb22b8f0d711f58b3ba79d372311db44f"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_batch_remove_members.post.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "11/16/2026, 7:50:16 PM",
+      "sha256": "95d6606675d29c33efd8ba19fcf5f95e014429cd3cbd72a9b5e0a97382d88b9b"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_bot_state.get.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "8/10/2026, 12:16:46 PM",
+      "sha256": "f8edabc6d541a0b66e1a98f80ca3b9eb9eff49945b83a873a0009e8f93e9220a"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_info.get.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "11/16/2026, 5:01:18 PM",
+      "sha256": "1bd34c1ec695948259c00b753fc3852e67208d72d39787b147669b67bfd8d72e"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_join_request_list.get.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "9/3/2026, 5:58:32 PM",
+      "sha256": "be17a3799d948c154274f19accc61d19a2cf245fed98030f72455cc2738f2ad8"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_member_blacklist.get.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "9/3/2026, 5:58:29 PM",
+      "sha256": "d26566612805959e639c153b8de714dbb3e2790e8945b981fd7c9d1ce000e91c"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_member_blacklist.post.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "9/3/2026, 5:58:30 PM",
+      "sha256": "16c8dfa9779ecb5f73e77698f5ee42ef7d2d3adb57d6d61eaaaa347a33ef3841"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_members_member_openid.get.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "11/27/2026, 3:46:41 PM",
+      "sha256": "8073540b23b4773b1e9d0d09bc451840d86b004018254cc697ae811460a2b510"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_restrict_chat_setting.get.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "8/10/2026, 7:29:39 PM",
+      "sha256": "a8a06e0e4691454b7f7b3e7935e11f1813146b3952f7fe4b21f9df458f93ca5c"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_restrict_chat_setting.post.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "9/3/2026, 5:58:33 PM",
+      "sha256": "37ca971a0534714c5e372eca9db2d0e4623a2f1c00de393cbfe8e7f3d3886799"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_join_approval_strategy.get.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "9/3/2026, 5:58:34 PM",
+      "sha256": "f7fbee3909b072888e65cbd1906fc6fe9bded835e520669c8a790fa3025b577c"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_join_approval_strategy.post.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "8/10/2026, 7:29:39 PM",
+      "sha256": "29b4f7fc03130a9bc67ee34fb24a61c1d5947fa0ea5ad5cdac96c601af7ab243"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_join_approval_strategy_strategy_id.delete.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "8/3/2026, 2:40:34 PM",
+      "sha256": "4ba31e3cd0304606a8b470df561535ae2f8532946a39b15108b4da9c10a47abe"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_join_approval_strategy_strategy_id.patch.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "8/3/2026, 2:40:34 PM",
+      "sha256": "64ca260f924d0537628103a7c6e8d93c8e2254a04cffeb2746134c077d146f69"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_join_approval_strategy_strategy_id_execute.post.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "8/3/2026, 2:40:34 PM",
+      "sha256": "1da8040365f0130555d4f33c4ead0c1f1c87acf0bb3105e56d9d6a6c513bc77f"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_join_approval_strategy_strategy_id_whitelist_users.post.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "8/10/2026, 12:16:46 PM",
+      "sha256": "16f837ae98397d4e66a57230dda654292b61d94f7012f2fcba6140182205020b"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_join_request.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "9/3/2026, 5:58:35 PM",
+      "sha256": "ea2b3e3bb717ceaa83dbc1c2976d8cbb06e91a288890066f4c5919fb0353f1aa"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html",
+      "fetchedAt": "2026-12-10T12:11:46.722501+00:00",
+      "updatedAt": "9/17/2026, 11:37:24 AM",
+      "sha256": "b58e717cef95a11f72988076a4d4302ed38091108386d60abe4378dfe477716a"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role/audio_or_live_channel_member.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "4a4d0f1191538890d346bb8ecd322048f30600ed6d0c058f84d1598f21e93f5f"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/channels_channel_id.delete.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "7/22/2026, 6:23:09 PM",
+      "sha256": "ea0db6afdabb0ff19cca701978b33601507c059d1765f2362d53bbea5d5a5517"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/channels_channel_id.get.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "7/22/2026, 6:23:09 PM",
+      "sha256": "98fcdd9324a4d0abea66c0c0d511f4f08b5a78dd3e28f1ac83224fa4cd8e358c"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/channels_channel_id.patch.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "7/22/2026, 6:23:09 PM",
+      "sha256": "bf6cf039b575484599341fce71c54b2d3c8aa3adca5b29bfc4fbdca2ca9813fd"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/content/announces/delete_channel_announces.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "21e1583d5580372fe55ac378c64f2e1565fbbc417a4abaf8b04fb9851ca82a63"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/content/announces/delete_guild_announces.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "c52f38d5e56415405b0250c45f82e520361fb871a417f16be03756be805767f9"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/delete_guild_member_role.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "924e532fa2d25e10f207a0e494db186bc1497e4b4ced95c431e8dafc3ebea0b7"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/delete_guild_role.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "dd04668bddef51d9c485825530573d4d5bada74c19b6254a05aa97591f6d39b5"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role/member/delete_member.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "df218c54523ef21295d34362f1d180d7a2914fa082692edbc751a7ff055bc21a"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/content/pins/delete_pins_message.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "d1898b737d742776c2db7efdff852ae037b08223d4bd30dabdf62dccfe45da42"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/channel_permissions/get_channel_permissions.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "29e22f174a2b16699320eb94ae4841fd1784a16f4196716359a51f97ee8be5dd"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/get_guild_roles.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "fa56d42e23340eb5115657887157f5d811424c40929b978f04e123d18357a983"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role/member/get_member.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "cf908c6039ba09e34dc1f269686c2a970f55f049ae05320201f21af3237ff1ce"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role/member/get_members.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "f8e2f9e22a09c1b535cffd8721496ded4e0c2fbf6a22044ac31fc358d5505b37"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role/get_online_nums.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "179b8e8e0f471643fc03ee702c2dd876ec1ecaedc24391e43fa6c820522294ba"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/content/pins/get_pins_message.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "0dcf58b731a31ad01bdd03339b5c97497c1af0e77b4d5f37e0f762812b21a627"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role/member/get_role_members.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "21361452d085dee161807090cbaaef5fb06ebd4f3a546c0d367556a1ab365f0d"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/guilds_guild_id.get.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "7/22/2026, 6:23:09 PM",
+      "sha256": "a91b6dc694cd7ee4d759159a65b00f5d84a6f3bc2bff8f96cbc3bd4aec422bed"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/guilds_guild_id_channels.get.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "7/22/2026, 6:23:09 PM",
+      "sha256": "c7b144a37256f545cf4dfdc5996706a81e59662e7c6902ab57f034b09c2fc0de"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/guilds_guild_id_channels.post.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "7/22/2026, 6:23:09 PM",
+      "sha256": "c2f452f99d96de357ae5da9bf236b7d82f6590e18269f0ff3bf28cf0ecd7addd"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/speak/patch_guild_member_mute.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "845a1f3cdba75e0907797925a86304a35b8170458e34f30ae37aa6f18c9a2100"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/speak/patch_guild_mute.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "d504627ca16eb3f596dee48e638f082e4c6e7495bac1b01d6ec9af556a228408"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/speak/patch_guild_mute_multi_member.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "9bf8b2bae0ecd27044f3ab88fd9bc72a368c8e8a1e3604611d94f6d474dd70dd"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/patch_guild_role.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "5a5950d18a4a98b1912b19237fec847e14fd047e79b21c8601d4d0ff997a8501"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/content/announces/post_channel_announces.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "894e92e62242cde3bc3929b1629935dcb6a6a5ef5aa76e388e37782fd64d5c94"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/content/announces/post_guild_announces.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "afbfa39c69df0be2b03a355999b4c81f6a04b4576dd07f88034431f9de47a6f3"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/post_guild_role.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "4a78d1fe7a08afc8264bd7a5116cd8f44a0d2ece278abd51a7e12c75ac73d78e"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role-group/put_guild_member_role.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "79f7dcb89532f6df04c16f537caa1b9ca4a44193853f204bf873ae8bad985af8"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/content/pins/put_pins_message.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "81f0ed7214fb0942847795c0543b5ddb00b524a20e1c55be87ffe53118de77a5"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role/member/role_model.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "11/22/2023, 4:19:57 PM",
+      "sha256": "cb25328bc78e2715ed6ae97a1c8f70aff1f1f277614c95fa1a115ce81cf9cb4b"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/users_me.get.html",
+      "fetchedAt": "2026-12-10T12:17:59.364632+00:00",
+      "updatedAt": "7/22/2026, 6:23:09 PM",
+      "sha256": "fce975cde70a6fdfeb2b2ed6b5b07fea9bfab401525c9b48eee4b38fc0185725"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_members.get.html",
+      "fetchedAt": "2026-12-10T12:11:35.155615+00:00",
+      "updatedAt": "9/3/2026, 5:57:51 PM",
+      "sha256": "034a7f96aef0b732098d64200380bb5b416f847b90981095cf2a7e691a734315"
+    }
+  ],
+  "notes": [
+    "Current official website contracts; GitHub bot-docs at 2025-04-21 is historical.",
+    "Platform permission and client behavior remain unverified without real account tests.",
+    "GET pagination uses query parameters; guild full enumeration requires an empty terminal page.",
+    "Application-wide join strategy APIs are inventoried separately and are not executed from a group-scoped operation."
+  ]
+}

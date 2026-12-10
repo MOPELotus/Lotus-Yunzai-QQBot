@@ -1,3 +1,5 @@
+import {opaqueId,object} from "./protocol-values.ts";
+import {scopeOperationNames,type QqBotScopeOperationName} from "./scope-operations.ts";
 // QQ Open Platform event formats, documented at Tencent bot-docs 645787a.
 export interface QqBotConfig {
   readonly instance: string;
@@ -7,6 +9,8 @@ export interface QqBotConfig {
   readonly sandbox?: boolean;
   readonly groupAndPrivate?: boolean;
   readonly interactions?: boolean;
+  readonly members?: boolean;
+  readonly scopeOperations?: readonly QqBotScopeOperationName[];
   readonly allowedButtonSchemes?: readonly string[];
   readonly proactive?: readonly QqBotConversation["transportKind"][];
   readonly guild?: "public" | "private" | "off";
@@ -46,12 +50,19 @@ export interface QqBotButton {
     readonly reply?: boolean;
   };
 }
+export interface QqBotLinkCardPart {
+  readonly type: "link-card";
+  readonly title: string;
+  readonly description: string;
+  readonly url: string;
+  readonly imageUrl: string;
+}
 export type QqBotMarkdownPart = { readonly type: "markdown"; readonly content: string } |
   { readonly type: "markdown"; readonly templateId: string; readonly params: readonly { readonly key: string; readonly values: readonly string[] }[] };
 export type QqBotKeyboardPart = { readonly type: "keyboard"; readonly id: string } |
   { readonly type: "keyboard"; readonly rows: readonly { readonly buttons: readonly QqBotButton[] }[] };
 export type QqBotRecallResult = "confirmed" | "rejected" | "unknown" | "unsupported";
-export type QqBotOutgoingPart = TextPart | Mention | QqBotMarkdownPart | QqBotKeyboardPart |
+export type QqBotOutgoingPart = TextPart | Mention | QqBotMarkdownPart | QqBotKeyboardPart | QqBotLinkCardPart |
   { readonly type: QqBotMedia; readonly bytes: Uint8Array; readonly name: string };
 export interface QqBotInteraction {
   readonly scope: QqBotScope;
@@ -105,11 +116,7 @@ export interface QqBotBatchReceipt {
 }
 
 const identifier = /^[a-z][a-z0-9-]{0,47}$/u;
-export const opaqueId = (value: unknown): string | undefined =>
-  typeof value === "string" && value.length > 0 && value.length <= 512 &&
-  value !== "." && value !== ".." && value.trim() === value && !/[\p{Cc}\p{Cf}]/u.test(value) ? value : undefined;
-export const object = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined;
+export {opaqueId,object} from "./protocol-values.ts";
 
 export function qqBotIntents(config: Pick<QqBotConfig, "groupAndPrivate" | "guild" | "guildDirect" | "interactions">): number {
   return (config.groupAndPrivate !== false ? 1 << 25 : 0) |
@@ -126,7 +133,9 @@ export function validateConfig(config: QqBotConfig): void {
       typeof config.appId !== "string" || !/^\d{1,32}$/u.test(config.appId) ||
       !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
       (config.transport !== undefined && config.transport !== "ws" && config.transport !== "webhook") ||
-      [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions].some(value => value !== undefined && typeof value !== "boolean") ||
+      [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions, config.members].some(value => value !== undefined && typeof value !== "boolean") ||
+      (config.scopeOperations !== undefined && (!Array.isArray(config.scopeOperations) || config.scopeOperations.length > scopeOperationNames.length ||
+        !config.scopeOperations.every(name => scopeOperationNames.includes(name)) || new Set(config.scopeOperations).size !== config.scopeOperations.length)) ||
       (config.proactive !== undefined && (!Array.isArray(config.proactive) || config.proactive.length > 4 ||
         !config.proactive.every(scene => ["c2c", "group", "guild", "dm"].includes(scene)) || new Set(config.proactive).size !== config.proactive.length)) ||
       (config.allowedButtonSchemes !== undefined && (!Array.isArray(config.allowedButtonSchemes) || config.allowedButtonSchemes.length > 16 ||
@@ -256,7 +265,7 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
   const input = object(value);
   const config = {
     instance: input?.instance, transport: input?.transport, appId: input?.appId, appSecret: input?.appSecret,
-    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
+    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, members: input?.members, scopeOperations: input?.scopeOperations, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
     guild: input?.guild, guildDirect: input?.guildDirect,
   } as QqBotConfig;
   validateConfig(config);

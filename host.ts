@@ -1,3 +1,5 @@
+import type {QqBotScopeOperation,QqBotScopeOperationResult} from "./scope-operations.ts";
+import type {QqBotMemberListResult} from "./members.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { makeReply, QqBotApi, mediaByteLimit } from "./api.ts";
 import { runQqBotGateway, type QqBotSocketFactory } from "./gateway.ts";
@@ -23,7 +25,7 @@ export interface QqBotDependencies {
 
 /** Installs one explicitly configured QQ Bot account without numeric QQ permission aliases. */
 export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDependencies = {}) {
-  const account = Object.freeze({ ...config, allowedButtonSchemes: config.allowedButtonSchemes && Object.freeze([...config.allowedButtonSchemes]), proactive: config.proactive && Object.freeze([...config.proactive]) });
+  const account = Object.freeze({ ...config, allowedButtonSchemes: config.allowedButtonSchemes && Object.freeze([...config.allowedButtonSchemes]), proactive: config.proactive && Object.freeze([...config.proactive]), scopeOperations: config.scopeOperations && Object.freeze([...config.scopeOperations]) });
   validateConfig(account);
   const api = new QqBotApi(account, dependencies.request);
   const observed = new Map<string, ObservedMessage>();
@@ -190,6 +192,25 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
         sent.clear();
         callbacks.clear(); interactions.clear();
       }
+    },
+    async scopeOperation(route: QqBotRoute, operation: QqBotScopeOperation, signal: AbortSignal): Promise<QqBotScopeOperationResult> {
+      const rejected = (): QqBotScopeOperationResult => ({status:"rejected",failure:{stage:"authorization",reason:"scope"}});
+      if (!operation || !account.scopeOperations?.includes(operation.type)) return {status:"unsupported"};
+      if (!lifecycle || lifecycle.aborted || signal.aborted || !online || !route.replyTo) return rejected();
+      const known=observed.get(key(route,route.replyTo)); if (!known || known.expires<=Date.now()) return rejected();
+      return api.scopeOperation(known.message.conversation,operation,AbortSignal.any([lifecycle,signal]));
+    },
+    async listMembers(route: QqBotRoute, signal: AbortSignal): Promise<QqBotMemberListResult> {
+      const empty = (status:"rejected"|"unsupported"): QqBotMemberListResult => ({status,members:[],pages:0});
+      if (!account.members) return empty("unsupported");
+      if (!lifecycle || lifecycle.aborted || signal.aborted || !online || !route.replyTo) return empty("rejected");
+      const known = observed.get(key(route,route.replyTo)); if (!known || known.expires <= Date.now()) return empty("rejected");
+      const {scope,conversation}=known.message;
+      const membership = conversation.transportKind === "group" ? {kind:"group" as const,id:conversation.id} :
+        (conversation.transportKind === "guild" || conversation.transportKind === "dm") && conversation.parentId ? {kind:"guild" as const,id:conversation.parentId} : undefined;
+      if (!membership) return empty("unsupported");
+      const result=await api.members(membership,AbortSignal.any([lifecycle,signal]));
+      return {...result,scope,conversation};
     },
     /** Call only from the host's explicit subscription flow, never merely because a message arrived. */
     createProactiveTarget(route: QqBotRoute): QqBotProactiveTarget | undefined {

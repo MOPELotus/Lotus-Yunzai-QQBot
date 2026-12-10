@@ -244,3 +244,24 @@ test("documented GIF/WebP/BMP images and Ogg audio upload their original bytes w
     expect(bodies[0]).toMatchObject({file_data:bytes.toString("base64"),file_type:type==="image"?1:3});
   }
 });
+
+test("current C2C/group link cards map only to explicit msg_type 8 and reject malformed metadata before API",async()=>{
+  const card={type:"link-card" as const,title:"Official guide",description:"Synthetic description",url:"https://example.com/article",imageUrl:"https://example.com/cover.png"};
+  for(const conversation of [c2c,group]){
+    const bodies:Record<string,unknown>[]=[];
+    const request=(async(input:URL|RequestInfo,init?:RequestInit)=>{
+      if(String(input).includes("getAppAccessToken"))return token();bodies.push(jsonBody(init));return Response.json({id:"card-receipt"});
+    })as typeof fetch;
+    const api=new QqBotApi(config,request),content=makeReply(conversation,[card]);expect(content).toBeDefined();
+    expect(await api.reply(conversation,"original",1,content!,signal())).toEqual({status:"accepted",messageId:"card-receipt"});
+    expect(bodies[0]).toEqual({msg_type:8,card:{type:"tuwen",content:{title:card.title,description:card.description,url:card.url,pic_url:card.imageUrl}},msg_id:"original",msg_seq:1});
+    expect((await api.proactive(conversation,content!,signal())).status).toBe("accepted");expect(bodies[1]).not.toHaveProperty("msg_id");
+    expect(bodies[1]).not.toHaveProperty("msg_seq");
+  }
+  for(const conversation of [guild,dm])expect(makeReply(conversation,[card])).toBeUndefined();
+  for(const invalid of [{...card,title:""},{...card,title:"x".repeat(51)},{...card,description:"x".repeat(201)},
+    {...card,url:"http://example.com/article"},{...card,imageUrl:"file:///secret"},{...card,url:"https://user:password@example.com"},
+    {...card,url:"https://127.0.0.1/private"},{...card,url:"https://example.com/"+"x".repeat(1024)}])expect(makeReply(c2c,[invalid])).toBeUndefined();
+  expect(makeReply(c2c,[card,{type:"text",text:"must not disappear"}])).toBeUndefined();
+  expect(makeReply(c2c,[card,{type:"markdown",content:"other"}])).toBeUndefined();
+});

@@ -28,7 +28,7 @@ test("simulates REST authentication, gateway dispatch, scoped reply and shutdown
   const requests: { path: string; body: unknown; authorization: string | null }[] = [];
   const request = (async (input: URL | RequestInfo, init?: RequestInit) => {
     const url = new URL(String(input));
-    expect(["bots.qq.com", "api.sgroup.qq.com"]).toContain(url.hostname);
+    expect(["bots.qq.com", "api.sgroup.qq.com", "api.bot.qq.com"]).toContain(url.hostname);
     requests.push({ path: url.pathname, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       authorization: new Headers(init?.headers).get("authorization") });
     if (url.pathname === "/app/getAppAccessToken") return json({ access_token: "offline-token", expires_in: 7200 });

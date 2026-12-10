@@ -36,3 +36,19 @@
 
 - [富媒体消息概述](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/rich-media.html)，页面更新 2026-07-21，2026-12-10 抓取 HTML SHA256 `86a870c7f82af9beb10db92010f6ba4d2839961d994ad62f1e82707efec03c8d`，已明确声明文件类型 4、分片准备/PUT/确认/合并，以及 GIF/WebP/BMP、Ogg 等格式。此前仅有 SDK 声明与旧文档冲突的证据已被当前官网补足；具体账号/客户端验收仍未进行。
 - 按钮样式 3/4、回调分组和确认弹窗采用前述 2026-11-27 单聊/群聊具体 API 页的 `RenderData`、`Button.group_id` 和 `Action.modal` 结构；旧 [消息按钮说明](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/msg-btn.html) 仍保留旧样式枚举，冲突处以较新具体接口定义为准。后者 HTML SHA256 `24f680a64c08260ca3c622608a8a1d71198e7e1bc0d42e672e1d0a88e2c9eecf`，未将字段模拟通过解释为 QQ 客户端显示验收。
+
+`link-card` 采用 2026-11-27 当前单聊/群聊 API 页的 `msg_type=8`、`MessageCard.type=tuwen` 及 `content` 字段，按该页约束验证标题、描述和 HTTPS 地址。较早消息类型概览没有列出该类型，具体实现以较新的发送接口合同为准。未将图文预览误标为音乐播放，未把它移植到没有相同字段合同的频道接口。
+
+## 会话目录和管理合同
+
+当前官网全部已读取的群/频道会话合同及 API 调用指南，按 URL、抓取时间、页面更新时间和 HTML SHA256 记录于 [contracts.json](contracts.json)，无账号数据。采用实际 app bundle 路由清单中的当前入口，未从返回字段推测未公开的写入路径。
+
+群目录采用 [获取群成员列表](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_members.get.html)，2026-09-03 更新，明确每页最多 30、`next_cursor` 及白名单错误 11253。频道目录采用 [获取频道成员列表](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/role/member/get_members.html)，私域限制、`after` / `limit` 和读至空页规则均按其具体描述；不将频道整体成员推定为文字子频道访问名单。
+
+管理接口采用对应当前官网群管理 autogen 页面、频道成员/禁言/身份组/精华及频道公告页面。仅提供参数固定的 typed 操作，调用者另需验证操作者身份、平台权限和敏感确认；未把本机开关视为真实平台授权。旧子频道公告 API 已声明废弃，因此使用频道级公告合同。应用级入群策略的跨群异步执行不从单个群会话开放。具体当前合同和未采用范围均可从机器清单核对。
+
+[API 调用指南](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/api-call-guide.html) 当前规定统一 REST 地址 `https://api.bot.qq.com`，本实现改用该地址并保留官方旧/新 WebSocket 地址校验，沙箱仍使用其独立地址。业务错误同时读取 `err_code` / 旧 `code`，异步或未知写入不伪装成确认成功，也不自动重放。
+
+当前子频道读取/改名另采用实际路由清单中的 `channels_channel_id.get.html` / `channels_channel_id.patch.html`，2026-07-22 更新；只修改原会话绑定的子频道，校验返回的 `guild_id`、子频道 ID 及名称。`users_me.get.html` 提供真实 Bot 用户标识，供宿主再查询其频道角色；不将 AppID 或 union 账号字段猜为 Bot 用户 ID。没有将整个频道服务器改名与子频道改名混为一项。
+
+部分新 GET 列表文档将分页字段标作“请求体”但未给出具体 query 示例；本实现按标准 GET query 编码，不发送 fetch 不允许的 GET body。此处仅完成合同和模拟验证，未把参数位置歧义描述为已在真实应用确认。

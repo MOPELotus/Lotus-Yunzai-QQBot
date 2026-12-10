@@ -1,11 +1,14 @@
+import {runScopeOperation,type QqBotScopeOperation,type QqBotScopeOperationResult} from "./scope-operations.ts";
+import {readQqBotMembers,type QqBotMemberListResult} from "./members.ts";
 // QQ Open Platform API contract, documented at Tencent bot-docs 645787a.
 import { createHash } from "node:crypto";
-import { markdown, keyboard, type WireMarkdown, type WireKeyboard } from "./rich-content.ts";
+import { markdown, keyboard, linkCard, type WireLinkCard, type WireMarkdown, type WireKeyboard } from "./rich-content.ts";
 import { opaqueId, object, pathFor, type QqBotConfig, type QqBotConversation,
   type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveReceipt, type QqBotDeliveryFailure, type QqBotRecallResult } from "./protocol.ts";
 
 const tokenUrl = "https://bots.qq.com/app/getAppAccessToken";
-const production = "api.sgroup.qq.com";
+const production = "api.bot.qq.com";
+const legacyProduction = "api.sgroup.qq.com";
 const sandbox = "sandbox.api.sgroup.qq.com";
 export const inlineMediaLimit = 5 * 1024 * 1024;
 export const mediaByteLimit = 64 * 1024 * 1024;
@@ -14,20 +17,20 @@ const auditCodes = new Set([304023, 304024]);
 type WireBody = Readonly<Record<string, unknown>> | FormData;
 export interface ReplyMedia { readonly bytes: Uint8Array; readonly mime: string; readonly kind: "image" | "audio" | "video" | "file"; readonly name: string }
 export type ReplyContent = { readonly text: string; readonly image?: { readonly bytes: Uint8Array; readonly mime: string };
-  readonly media?: ReplyMedia; readonly markdown?: WireMarkdown; readonly keyboard?: WireKeyboard };
+  readonly media?: ReplyMedia; readonly card?: WireLinkCard; readonly markdown?: WireMarkdown; readonly keyboard?: WireKeyboard };
 
 export function gatewayLocation(value: unknown, useSandbox = false): URL | undefined {
   const raw = opaqueId(value);
   const url = raw ? URL.parse(raw) : null;
   const host = useSandbox ? sandbox : production;
-  if (url && url.protocol === "wss:" && (url.hostname === host || !useSandbox && url.hostname === "api.bot.qq.com") && !url.username && !url.password &&
+  if (url && url.protocol === "wss:" && (url.hostname === host || !useSandbox && url.hostname === legacyProduction) && !url.username && !url.password &&
       !url.port && !url.hash && /^\/websocket\/?$/u.test(url.pathname)) return url;
 }
 
 export function sendReceipt(status: number, payload: unknown): QqBotReceipt {
   if (status === 408 || status >= 500) return { status: "unknown" };
   const body = object(payload);
-  const code = Number(body?.code ?? body?.err_code);
+  const code = Number(body?.err_code ?? body?.code);
   if (auditCodes.has(code)) return { status: "unknown" };
   if (status >= 400 || (Number.isFinite(code) && code !== 0)) return { status: "rejected" };
   const messageId = opaqueId(body?.id);
@@ -60,7 +63,7 @@ function fileName(name: unknown) {
   return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\\p{Cc}]/u.test(name) && name !== "." && name !== "..";
 }
 export function makeReply(conversation: QqBotConversation, parts: readonly QqBotOutgoingPart[], allowedButtonSchemes: readonly string[] = []): ReplyContent | undefined {
-  let text = ""; let media: ReplyMedia | undefined; let md: WireMarkdown | undefined; let keys: WireKeyboard | undefined;
+  let text = ""; let media: ReplyMedia | undefined; let md: WireMarkdown | undefined; let keys: WireKeyboard | undefined; let card: WireLinkCard | undefined;
   const guild = conversation.transportKind === "guild" || conversation.transportKind === "dm";
   for (const part of parts) {
     switch (part.type) {
@@ -84,14 +87,15 @@ export function makeReply(conversation: QqBotConversation, parts: readonly QqBot
         const mime = mediaType(part.type, part.bytes); if (!mime) return;
         media = { kind: part.type, bytes: part.bytes, mime, name: part.name }; break;
       }
+      case "link-card": if (guild || card || !(card = linkCard(part))) return; break;
       case "markdown": if (md || !(md = markdown(part))) return; break;
       case "keyboard": if (keys || !(keys = keyboard(part, conversation, allowedButtonSchemes))) return; break;
       default: return;
     }
   }
-  if (text.length > 2_000 || (!text.trim() && !media && !md) || media && (md || keys) || keys && !md || md && text.trim()) return;
+  if (text.length > 2_000 || (!text.trim() && !media && !md && !card) || media && (md || keys || card) || keys && !md || md && text.trim() || card && (md || text.trim())) return;
   if (media?.kind === "image") return { text, image: { bytes: media.bytes, mime: media.mime } };
-  return { text, image: undefined, ...(media && { media }), ...(md && { markdown: md }), ...(keys && { keyboard: keys }) };
+  return { text, image: undefined, ...(media && { media }), ...(card && { card }), ...(md && { markdown: md }), ...(keys && { keyboard: keys }) };
 }
 
 type ApiReply = { readonly status: number; readonly body: unknown };
@@ -109,6 +113,7 @@ export class QqBotApi {
   readonly #sandbox: boolean;
   #cache?: { readonly token: string; readonly expires: number };
   #refresh?: Promise<string>;
+  readonly #memberReadTimes: number[] = [];
 
   constructor(config: QqBotConfig, readonly request: typeof fetch = fetch) {
     this.#sandbox = config.sandbox === true;
@@ -231,6 +236,27 @@ export class QqBotApi {
     } catch { return "unknown"; }
   }
 
+  async scopeOperation(conversation: QqBotConversation, operation: QqBotScopeOperation, signal: AbortSignal): Promise<QqBotScopeOperationResult> {
+    return runScopeOperation(conversation,operation,(path,method,active,body)=>this.#open(path,method,active,body),signal);
+  }
+
+  async members(membership: {kind:"group"|"guild";id:string}, signal: AbortSignal): Promise<QqBotMemberListResult> {
+    return readQqBotMembers(membership,async(path,active)=>{
+      if (membership.kind === "group") while (true) {
+        active.throwIfAborted();const now=Date.now();
+        while (this.#memberReadTimes.length && this.#memberReadTimes[0]! <= now-60_000) this.#memberReadTimes.shift();
+        if (this.#memberReadTimes.length<60) {this.#memberReadTimes.push(now);break;}
+        await new Promise<void>((resolve,reject)=>{
+          const cleanup=()=>active.removeEventListener("abort",abort);
+          const timer=setTimeout(()=>{cleanup();resolve();},Math.max(1,this.#memberReadTimes[0]!+60_001-now));
+          const abort=()=>{clearTimeout(timer);cleanup();reject(active.reason);};
+          active.addEventListener("abort",abort,{once:true});if(active.aborted)abort();
+        });
+      }
+      return this.#open(path,"GET",active);
+    },signal);
+  }
+
   async proactive(conversation: QqBotConversation, content: ReplyContent, signal: AbortSignal): Promise<QqBotProactiveReceipt> {
     return this.#message(conversation, undefined, undefined, content, signal, true);
   }
@@ -254,7 +280,7 @@ export class QqBotApi {
     let body: WireBody;
     let stage: QqBotDeliveryFailure["stage"] = "send";
     const failure = (status: number, payload: unknown): QqBotDeliveryFailure => {
-      const data = object(payload); const rawCode = Number(data?.code ?? data?.err_code);
+      const data = object(payload); const rawCode = Number(data?.err_code ?? data?.code);
       const code = Number.isSafeInteger(rawCode) && rawCode >= 0 ? rawCode : undefined;
       const reason = status === 429 || [22009, 40034100, 40034122].includes(code ?? -1) ? "rate-limit" : status === 401 ? "authentication"
         : status === 403 || [304004, 304036, 304064, 40034105, 40034127, 40054013].includes(code ?? -1) ? "permission"
@@ -274,13 +300,13 @@ export class QqBotApi {
               ...(diagnose && { failure: failure(uploaded.status, uploaded.body) }) };
           }
           body = { content: content.text || " ", msg_type: 7, media: { file_info: file }, ...(trigger !== undefined ? {msg_id: trigger, msg_seq: sequence} : eventId !== undefined ? {event_id: eventId, msg_seq: sequence} : {}) };
-        } else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }), msg_type: 2 } : { content: content.text, msg_type: 0 }),
+        } else body = { ...(content.card ? {card:content.card,msg_type:8} : content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }), msg_type: 2 } : { content: content.text, msg_type: 0 }),
           ...(trigger !== undefined ? {msg_id: trigger, msg_seq: sequence} : eventId !== undefined ? {event_id: eventId, msg_seq: sequence} : {}) };
       } else if (media?.kind === "image") {
         body = new FormData(); if (trigger !== undefined) body.set("msg_id", trigger);
         if (content.text) body.set("content", content.text);
         body.set("file_image", new Blob([new Uint8Array(media.bytes)], { type: media.mime }), media.name);
-      } else if (media) return { status: "unsupported" };
+      } else if (media || content.card) return { status: "unsupported" };
       else body = { ...(content.markdown ? { markdown: content.markdown, ...(content.keyboard && { keyboard: content.keyboard }) } : { content: content.text }), ...(trigger !== undefined && {msg_id: trigger}) };
       stage = "send";
       const result = await this.#open(path, "POST", signal, body);

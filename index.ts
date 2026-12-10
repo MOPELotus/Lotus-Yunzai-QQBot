@@ -1,3 +1,7 @@
 export { createQqBotGateway, type QqBotInteractionReply, type QqBotDependencies } from "./host.ts";
 export { parseQqBotConfig, decodeQqBotLegacyConfig, qqBotIntents,
-  type QqBotConfig, type QqBotLegacyConfig, type QqBotMessage, type QqBotReceipt, type QqBotBatchReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotDeliveryFailure, type QqBotOutgoingPart, type QqBotRecallResult, type QqBotMarkdownPart, type QqBotKeyboardPart, type QqBotInteraction, type QqBotButton } from "./protocol.ts";
+  type QqBotConfig, type QqBotLegacyConfig, type QqBotMessage, type QqBotReceipt, type QqBotBatchReceipt, type QqBotProactiveTarget, type QqBotProactiveReceipt, type QqBotDeliveryFailure, type QqBotOutgoingPart, type QqBotRecallResult, type QqBotMarkdownPart, type QqBotLinkCardPart, type QqBotKeyboardPart, type QqBotInteraction, type QqBotButton } from "./protocol.ts";
+
+export type {QqBotMember,QqBotMemberListResult} from "./members.ts";
+
+export {scopeOperationNames,type QqBotScopeOperation,type QqBotScopeOperationResult,type QqBotScopeOperationName} from "./scope-operations.ts";
