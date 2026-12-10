@@ -13,3 +13,5 @@
 开发依赖由 `package.json` 和 `bun.lock` 固定。未引入内部协议包或真实凭据。任何第三方依赖仍遵循各自许可证；本说明不授予参考项目、官方平台或第三方素材的额外使用权。
 
 本轮新增实现核对官方文档的 `server-inter/message/send-receive/{send,rich-media,reset}.md`、`trans/msg-btn.md`、`type/markdown.md`、`post_messages.md` 及 `dms/post_dms_messages.md`。当前官方 SDK 的 `api/{media,media-chunked,messages,routes}.ts` 与旧富媒体文档在 `file_data`、文件类型 4 的开放说明上存在差异：本仓库实现 SDK 声明的调用机制，保留真实应用权限和业务开放状态待验证，不以 SDK 类型声明替代平台验收。
+
+群聊 OpenID 提及核对同一固定版本的 `trans/text-chain.md`；单聊选图按钮核对 `trans/msg-btn.md` 的 `action.anchor`，跳转 scheme 仅按该页声明提供显式配置透传，不自行构造小程序地址。`type/video.md` 的支持表与 `post_messages.md` / 当前 SDK 的具体字段尚未形成频道视频上传合同，因此该项继续待核；频道音频、文件同样没有据此猜测新路由。

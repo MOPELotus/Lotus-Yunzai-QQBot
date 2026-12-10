@@ -20,7 +20,7 @@ export interface QqBotDependencies {
 
 /** Installs one explicitly configured QQ Bot account without numeric QQ permission aliases. */
 export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDependencies = {}) {
-  const account = Object.freeze({ ...config });
+  const account = Object.freeze({ ...config, allowedButtonSchemes: config.allowedButtonSchemes && Object.freeze([...config.allowedButtonSchemes]) });
   validateConfig(account);
   const api = new QqBotApi(account, dependencies.request);
   const observed = new Map<string, ObservedMessage>();
@@ -136,7 +136,7 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       const { conversation, messageId } = known.message;
       const v2 = conversation.transportKind === "c2c" || conversation.transportKind === "group";
       if (v2 && known.sequence >= 5) return { status: "rejected" };
-      const content = makeReply(conversation, parts);
+      const content = makeReply(conversation, parts, account.allowedButtonSchemes);
       if (!content) return { status: "unsupported" };
       const receipt = await api.reply(conversation, messageId, ++known.sequence, content,
         AbortSignal.any([lifecycle, signal]));

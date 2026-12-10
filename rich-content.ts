@@ -1,4 +1,4 @@
-import { opaqueId, type QqBotButton, type QqBotConversation, type QqBotKeyboardPart,
+import { opaqueId, isCustomButtonScheme, type QqBotButton, type QqBotConversation, type QqBotKeyboardPart,
   type QqBotMarkdownPart } from "./protocol.ts";
 
 export interface WireMarkdown { readonly content?: string; readonly custom_template_id?: string;
@@ -8,7 +8,7 @@ export interface WireButton {
   readonly render_data: { readonly label: string; readonly visited_label: string; readonly style: number };
   readonly action: { readonly type: number; readonly data: string;
     readonly permission: { readonly type: number; readonly specify_user_ids?: readonly string[]; readonly specify_role_ids?: readonly string[] };
-    readonly enter?: boolean; readonly reply?: boolean; readonly unsupport_tips: string };
+    readonly enter?: boolean; readonly anchor?: 1; readonly reply?: boolean; readonly unsupport_tips: string };
 }
 export type WireKeyboard = { readonly id: string } | { readonly content: { readonly rows: readonly { readonly buttons: readonly WireButton[] }[] } };
 const bounded = (value: unknown, limit: number) => typeof value === "string" && value.length > 0 && value.length <= limit && !value.includes("\0");
@@ -25,7 +25,7 @@ export function markdown(part: QqBotMarkdownPart): WireMarkdown | undefined {
   const result = { custom_template_id: part.templateId, params };
   return JSON.stringify(result).length <= 65_536 ? result : undefined;
 }
-function button(part: QqBotButton, guild: boolean): WireButton | undefined {
+function button(part: QqBotButton, conversation: QqBotConversation, schemes: readonly string[]): WireButton | undefined {
   if (!part || !opaqueId(part.id) || !bounded(part.label, 128) ||
       (part.visitedLabel !== undefined && !bounded(part.visitedLabel, 128)) ||
       (part.style !== undefined && part.style !== 0 && part.style !== 1) || !part.action ||
@@ -33,10 +33,15 @@ function button(part: QqBotButton, guild: boolean): WireButton | undefined {
   const { action } = part;
   const type = { url: 0, callback: 1, command: 2 }[action.type];
   if (type === undefined || (action.enter !== undefined && typeof action.enter !== "boolean") ||
-      (action.reply !== undefined && typeof action.reply !== "boolean")) return;
+      (action.reply !== undefined && typeof action.reply !== "boolean") ||
+      (action.anchor !== undefined && (action.anchor !== 1 || action.type !== "command" || conversation.transportKind !== "c2c"))) return;
   if (action.type === "url") {
     const url = URL.parse(action.data);
-    if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
+    if (!url || url.username || url.password || action.data.trim() !== action.data || /[\p{Cc}\p{Cf}]/u.test(action.data)) return;
+    if (!["https:", "http:"].includes(url.protocol)) {
+      const scheme = url.protocol.slice(0, -1);
+      if (!isCustomButtonScheme(scheme) || !schemes.includes(scheme) || !action.data.startsWith(scheme + "://") || !url.hostname) return;
+    }
   }
   const permission = action.permission ?? { type: "all" };
   let wirePermission: WireButton["action"]["permission"];
@@ -46,16 +51,17 @@ function button(part: QqBotButton, guild: boolean): WireButton | undefined {
   } else if (permission.type === "users" || permission.type === "roles") {
     const ids = permission.ids;
     if (!Array.isArray(ids) || !ids.length || ids.length > 25 || !ids.every(id => opaqueId(id)) ||
-        new Set(ids).size !== ids.length || permission.type === "roles" && !guild) return;
+        new Set(ids).size !== ids.length || permission.type === "roles" && conversation.transportKind !== "guild") return;
     wirePermission = permission.type === "roles" ? { type: 3, specify_role_ids: [...ids] } : { type: 0, specify_user_ids: [...ids] };
   } else return;
   return { id: part.id, render_data: { label: part.label, visited_label: part.visitedLabel ?? part.label, style: part.style ?? 0 },
     action: { type, permission: wirePermission, data: action.data,
-      ...(action.type === "command" && action.enter !== undefined && { enter: action.enter }),
+      ...(action.type === "command" && action.enter !== undefined && action.anchor === undefined && { enter: action.enter }),
+      ...(action.anchor === 1 && { anchor: 1 as const }),
       ...(action.type === "command" && action.reply !== undefined && { reply: action.reply }),
       unsupport_tips: part.label } };
 }
-export function keyboard(part: QqBotKeyboardPart, conversation: QqBotConversation): WireKeyboard | undefined {
+export function keyboard(part: QqBotKeyboardPart, conversation: QqBotConversation, schemes: readonly string[] = []): WireKeyboard | undefined {
   if ("id" in part) return opaqueId(part.id) ? { id: part.id } : undefined;
   if (!Array.isArray(part.rows) || !part.rows.length || part.rows.length > 5) return;
   const ids = new Set<string>(); const rows = [];
@@ -63,7 +69,7 @@ export function keyboard(part: QqBotKeyboardPart, conversation: QqBotConversatio
     if (!row || !Array.isArray(row.buttons) || !row.buttons.length || row.buttons.length > 5) return;
     const buttons: WireButton[] = [];
     for (const item of row.buttons) {
-      const value = button(item, conversation.transportKind === "guild");
+      const value = button(item, conversation, schemes);
       if (!value || ids.has(value.id)) return;
       ids.add(value.id); buttons.push(value);
     }

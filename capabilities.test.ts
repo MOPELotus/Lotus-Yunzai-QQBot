@@ -3,7 +3,7 @@ import { sign } from "node:crypto";
 import { QqBotApi, makeReply } from "./api.ts";
 import { createQqBotGateway } from "./host.ts";
 import { webhookKeys } from "./webhook.ts";
-import { parseQqBotMessage } from "./protocol.ts";
+import { parseQqBotMessage, parseQqBotConfig } from "./protocol.ts";
 import type { QqBotButton, QqBotConversation, QqBotMessage, QqBotOutgoingPart } from "./protocol.ts";
 
 const config = { instance: "media-test", appId: "12345", appSecret: "synthetic-only", transport: "webhook" as const,
@@ -185,4 +185,30 @@ test("incoming signed attachment URLs preserve media kinds and reject unsafe or 
       {url:"https://user:password@example.test/private"},{url:"http://example.test/private"},{url:url+"x".repeat(8192)}]},config);
   expect(message?.parts.map(part=>part.type)).toEqual(["image","audio","video","file"]);
   for(const part of message!.parts) if("id" in part) expect(part.id).toBe(url);
+});
+
+test("group mentions retain OpenID using the official embedded tag with safe attributes",()=>{
+  expect(makeReply(group,[{type:"text",text:"Hello "},{type:"mention",id:"member-openid"}])).toMatchObject({text:'Hello <qqbot-at-user id="member-openid" />'});
+  expect(makeReply(group,[{type:"mention",id:'member"<&'}])).toMatchObject({text:'<qqbot-at-user id="member&quot;&lt;&amp;" />'});
+  expect(makeReply(c2c,[{type:"mention",id:"member-openid"}])).toBeUndefined();
+});
+
+test("command image picker is C2C only and custom scheme buttons require explicit safe configuration",()=>{
+  const picker:QqBotOutgoingPart[]=[{type:"markdown",content:"Select"},{type:"keyboard",rows:[{buttons:[{...button,action:{type:"command",data:"#image",anchor:1,enter:true}}]}]}];
+  expect(makeReply(c2c,picker)?.keyboard).toMatchObject({content:{rows:[{buttons:[{action:{type:2,anchor:1}}]}]}});
+  expect(JSON.stringify(makeReply(c2c,picker))).not.toContain('"enter"');
+  for(const conversation of [group,guild,dm])expect(makeReply(conversation,picker)).toBeUndefined();
+  const link=(data:string):QqBotOutgoingPart[]=>[{type:"markdown",content:"Open"},{type:"keyboard",rows:[{buttons:[{...button,action:{type:"url",data}}]}]}];
+  const synthetic="qqmini-test://synthetic-client/path?opaque=example";
+  expect(makeReply(c2c,link(synthetic))).toBeUndefined();
+  expect(makeReply(c2c,link(synthetic),["qqmini-test"])?.keyboard).toMatchObject({content:{rows:[{buttons:[{action:{type:0,data:synthetic}}]}]}});
+  for(const data of ["javascript://synthetic/exec","file://synthetic/private","data://synthetic/content","qqmini-test:opaque","qqmini-test://user:password@synthetic/path",synthetic+"\n"])
+    expect(makeReply(c2c,link(data),["javascript","file","data","qqmini-test"])).toBeUndefined();
+});
+
+
+test("custom button scheme configuration is explicit, bounded and never permits local or executable schemes",()=>{
+  expect(parseQqBotConfig({...config,allowedButtonSchemes:["qqmini-test"]}).allowedButtonSchemes).toEqual(["qqmini-test"]);
+  for(const allowedButtonSchemes of ["qqmini-test",["javascript"],["file"],["data"],["vbscript"],["https"],["MixedCase"],["x y"],["qqmini-test","qqmini-test"],Array.from({length:17},(_,i)=>"scheme"+i)])
+    expect(()=>parseQqBotConfig({...config,allowedButtonSchemes})).toThrow();
 });

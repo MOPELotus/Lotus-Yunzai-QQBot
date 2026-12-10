@@ -55,7 +55,7 @@ function mediaType(kind: ReplyMedia["kind"], bytes: Uint8Array): string | undefi
 function fileName(name: unknown) {
   return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\/\\\p{Cc}]/u.test(name) && name !== "." && name !== "..";
 }
-export function makeReply(conversation: QqBotConversation, parts: readonly QqBotOutgoingPart[]): ReplyContent | undefined {
+export function makeReply(conversation: QqBotConversation, parts: readonly QqBotOutgoingPart[], allowedButtonSchemes: readonly string[] = []): ReplyContent | undefined {
   let text = ""; let media: ReplyMedia | undefined; let md: WireMarkdown | undefined; let keys: WireKeyboard | undefined;
   const guild = conversation.transportKind === "guild" || conversation.transportKind === "dm";
   for (const part of parts) {
@@ -66,15 +66,22 @@ export function makeReply(conversation: QqBotConversation, parts: readonly QqBot
           .replaceAll("@everyone", "@\u200beveryone") : part.text;
         break;
       case "mention":
-        if (!guild || !/^\d{1,32}$/u.test(part.id)) return;
-        text += "<@!" + part.id + ">"; break;
+        if (conversation.transportKind === "group") {
+          if (!opaqueId(part.id)) return;
+          const id = part.id.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("'", "&#39;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+          text += '<qqbot-at-user id="' + id + '" />';
+        } else {
+          if (!guild || !/^\d{1,32}$/u.test(part.id)) return;
+          text += "<@!" + part.id + ">";
+        }
+        break;
       case "image": case "audio": case "video": case "file": {
         if (!(part.bytes instanceof Uint8Array) || !fileName(part.name) || media || guild && part.type !== "image") return;
         const mime = mediaType(part.type, part.bytes); if (!mime) return;
         media = { kind: part.type, bytes: part.bytes, mime, name: part.name }; break;
       }
       case "markdown": if (md || !(md = markdown(part))) return; break;
-      case "keyboard": if (keys || !(keys = keyboard(part, conversation))) return; break;
+      case "keyboard": if (keys || !(keys = keyboard(part, conversation, allowedButtonSchemes))) return; break;
       default: return;
     }
   }

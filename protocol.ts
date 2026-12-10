@@ -7,6 +7,7 @@ export interface QqBotConfig {
   readonly sandbox?: boolean;
   readonly groupAndPrivate?: boolean;
   readonly interactions?: boolean;
+  readonly allowedButtonSchemes?: readonly string[];
   readonly guild?: "public" | "private" | "off";
   readonly guildDirect?: boolean;
 }
@@ -38,6 +39,7 @@ export interface QqBotButton {
     readonly data: string;
     readonly permission?: { readonly type: "all" | "admin" | "users" | "roles"; readonly ids?: readonly string[] };
     readonly enter?: boolean;
+    readonly anchor?: 1;
     readonly reply?: boolean;
   };
 }
@@ -88,12 +90,18 @@ export function qqBotIntents(config: Pick<QqBotConfig, "groupAndPrivate" | "guil
     (config.guildDirect ? 1 << 12 : 0) | (config.interactions ? 1 << 26 : 0);
 }
 
+const blockedButtonSchemes = new Set(["http", "https", "javascript", "data", "file", "vbscript", "about", "blob", "filesystem", "chrome", "resource", "view-source"]);
+export const isCustomButtonScheme = (scheme: unknown): scheme is string => typeof scheme === "string" &&
+  /^[a-z][a-z0-9+.-]{1,31}$/u.test(scheme) && !blockedButtonSchemes.has(scheme);
+
 export function validateConfig(config: QqBotConfig): void {
   if (typeof config.instance !== "string" || !identifier.test(config.instance) ||
       typeof config.appId !== "string" || !/^\d{1,32}$/u.test(config.appId) ||
       !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
       (config.transport !== undefined && config.transport !== "ws" && config.transport !== "webhook") ||
       [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions].some(value => value !== undefined && typeof value !== "boolean") ||
+      (config.allowedButtonSchemes !== undefined && (!Array.isArray(config.allowedButtonSchemes) || config.allowedButtonSchemes.length > 16 ||
+        !config.allowedButtonSchemes.every(isCustomButtonScheme) || new Set(config.allowedButtonSchemes).size !== config.allowedButtonSchemes.length)) ||
       (config.guild !== undefined && !["public", "private", "off"].includes(config.guild)) || !qqBotIntents(config)) {
     throw new Error("QQ 官方 Bot 配置无效。");
   }
@@ -215,7 +223,7 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
   const input = object(value);
   const config = {
     instance: input?.instance, transport: input?.transport, appId: input?.appId, appSecret: input?.appSecret,
-    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions,
+    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, allowedButtonSchemes: input?.allowedButtonSchemes,
     guild: input?.guild, guildDirect: input?.guildDirect,
   } as QqBotConfig;
   validateConfig(config);
