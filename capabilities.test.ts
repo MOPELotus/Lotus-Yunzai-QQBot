@@ -265,3 +265,12 @@ test("current C2C/group link cards map only to explicit msg_type 8 and reject ma
   expect(makeReply(c2c,[card,{type:"text",text:"must not disappear"}])).toBeUndefined();
   expect(makeReply(c2c,[card,{type:"markdown",content:"other"}])).toBeUndefined();
 });
+
+test("everyone is an explicit guild format, never a fabricated group member",()=>{
+  expect(makeReply(guild,[{type:"mention",id:"all"}])?.text).toBe("@everyone");
+  expect(makeReply(group,[{type:"mention",id:"all"}])).toBeUndefined();
+  expect(makeReply(c2c,[{type:"mention",id:"all"}])).toBeUndefined();
+  expect(makeReply(dm,[{type:"mention",id:"all"}])).toBeUndefined();
+});
+
+test("plain group text cannot inject reserved mention tags",()=>{expect(makeReply(group,[{type:"text",text:'<qqbot-at-user id="all" /> <@all>'}])?.text).toBe('&lt;qqbot-at-user id="all" /&gt; &lt;@all&gt;');});

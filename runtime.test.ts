@@ -255,3 +255,17 @@ test("WebSocket interaction retains the actual outer event ID separately from ac
     expect(acknowledgements).toEqual(["/interactions/ws-inner-interaction"]);
   }finally{c.abort();await running;}
 });
+
+test("WebSocket notices retain real outer event identity and opt-in categories",async()=>{
+ const socket=new Socket(),seen:unknown[]=[];let ready=false;
+ const request=(async(input:URL|RequestInfo)=>{const path=new URL(String(input)).pathname;if(path==="/app/getAppAccessToken")return json({access_token:"offline",expires_in:7200});ready=true;return json({url:socket.url});}) as typeof fetch;
+ const gateway=createQqBotGateway({...config,noticeGroups:["guild-members"]},{request,connectWebSocket:()=>socket as unknown as WebSocket,onNotice:n=>{seen.push(n);}}),stop=new AbortController();const run=gateway.start(async()=>{},stop.signal);
+ try{
+  await until(()=>ready);await Bun.sleep(1);socket.frame({op:10,d:{heartbeat_interval:1000}});
+  expect((socket.frames[0]?.d as {intents:number}).intents&2).toBe(2);
+  socket.frame({op:0,t:"READY",s:1,d:{session_id:"synthetic"}});
+  socket.frame({op:0,t:"GUILD_MEMBER_ADD",id:"actual-event",s:2,d:{guild_id:"g",user:{id:"u",username:"name"},roles:["1"],joined_at:"2026-01-01"}});
+  await until(()=>seen.length===1);expect(seen[0]).toMatchObject({type:"GUILD_MEMBER_ADD",eventId:"actual-event",guildId:"g",subjectId:"u"});
+  socket.frame({op:0,t:"GROUP_MEMBER_ADD",id:"unsubscribed",s:3,d:{group_openid:"g",member_openid:"u",timestamp:100}});await Bun.sleep(1);expect(seen).toHaveLength(1);
+ }finally{stop.abort();await run;}
+});

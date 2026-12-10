@@ -1,3 +1,4 @@
+import {noticeGroupNames,type QqBotNoticeGroup} from "./notices.ts";
 import {opaqueId,object} from "./protocol-values.ts";
 import {scopeOperationNames,type QqBotScopeOperationName} from "./scope-operations.ts";
 // QQ Open Platform event formats, documented at Tencent bot-docs 645787a.
@@ -10,6 +11,7 @@ export interface QqBotConfig {
   readonly groupAndPrivate?: boolean;
   readonly interactions?: boolean;
   readonly members?: boolean;
+  readonly noticeGroups?: readonly QqBotNoticeGroup[];
   readonly scopeOperations?: readonly QqBotScopeOperationName[];
   readonly allowedButtonSchemes?: readonly string[];
   readonly proactive?: readonly QqBotConversation["transportKind"][];
@@ -118,10 +120,14 @@ export interface QqBotBatchReceipt {
 const identifier = /^[a-z][a-z0-9-]{0,47}$/u;
 export {opaqueId,object} from "./protocol-values.ts";
 
-export function qqBotIntents(config: Pick<QqBotConfig, "groupAndPrivate" | "guild" | "guildDirect" | "interactions">): number {
+export function qqBotIntents(config: Pick<QqBotConfig, "groupAndPrivate" | "guild" | "guildDirect" | "interactions" | "noticeGroups">): number {
   return (config.groupAndPrivate !== false ? 1 << 25 : 0) |
     (config.guild === "public" ? 1 << 30 : config.guild === "private" ? 1 << 9 : 0) |
-    (config.guildDirect ? 1 << 12 : 0) | (config.interactions ? 1 << 26 : 0);
+    (config.guildDirect ? 1 << 12 : 0) | (config.interactions ? 1 << 26 : 0) |
+    (config.noticeGroups?.includes("group-members") ? 1 << 24 : 0) |
+    (config.noticeGroups?.includes("guild-lifecycle") ? 1 : 0) |
+    (config.noticeGroups?.includes("guild-members") ? 1 << 1 : 0) |
+    (config.noticeGroups?.some(group => group === "group-lifecycle" || group === "c2c-lifecycle") ? 1 << 25 : 0);
 }
 
 const blockedButtonSchemes = new Set(["http", "https", "javascript", "data", "file", "vbscript", "about", "blob", "filesystem", "chrome", "resource", "view-source"]);
@@ -134,6 +140,8 @@ export function validateConfig(config: QqBotConfig): void {
       !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
       (config.transport !== undefined && config.transport !== "ws" && config.transport !== "webhook") ||
       [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions, config.members].some(value => value !== undefined && typeof value !== "boolean") ||
+      (config.noticeGroups !== undefined && (!Array.isArray(config.noticeGroups) || config.noticeGroups.length > noticeGroupNames.length ||
+        !config.noticeGroups.every(name => noticeGroupNames.includes(name)) || new Set(config.noticeGroups).size !== config.noticeGroups.length)) ||
       (config.scopeOperations !== undefined && (!Array.isArray(config.scopeOperations) || config.scopeOperations.length > scopeOperationNames.length ||
         !config.scopeOperations.every(name => scopeOperationNames.includes(name)) || new Set(config.scopeOperations).size !== config.scopeOperations.length)) ||
       (config.proactive !== undefined && (!Array.isArray(config.proactive) || config.proactive.length > 4 ||
@@ -265,7 +273,7 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
   const input = object(value);
   const config = {
     instance: input?.instance, transport: input?.transport, appId: input?.appId, appSecret: input?.appSecret,
-    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, members: input?.members, scopeOperations: input?.scopeOperations, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
+    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, members: input?.members, noticeGroups: input?.noticeGroups, scopeOperations: input?.scopeOperations, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
     guild: input?.guild, guildDirect: input?.guildDirect,
   } as QqBotConfig;
   validateConfig(config);

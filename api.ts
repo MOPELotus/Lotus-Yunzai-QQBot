@@ -69,10 +69,15 @@ export function makeReply(conversation: QqBotConversation, parts: readonly QqBot
     switch (part.type) {
       case "text":
         if (typeof part.text !== "string") return;
-        text += guild ? part.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+        text += guild || conversation.transportKind === "group" ? part.text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
           .replaceAll("@everyone", "@\u200beveryone") : part.text;
         break;
       case "mention":
+        if(part.id === "all") {
+          // Guild format explicitly documents @everyone; incoming group <@all> is not an outgoing contract.
+          if(conversation.transportKind !== "guild")return;
+          text += "@everyone";break;
+        }
         if (conversation.transportKind === "group") {
           if (!opaqueId(part.id)) return;
           const id = part.id.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("'", "&#39;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

@@ -1,3 +1,4 @@
+import {parseQqBotNotice,noticeGroup,type QqBotNotice} from "./notices.ts";
 import type {QqBotScopeOperation,QqBotScopeOperationResult} from "./scope-operations.ts";
 import type {QqBotMemberListResult} from "./members.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -20,18 +21,39 @@ export interface QqBotDependencies {
   readonly request?: typeof fetch;
   readonly connectWebSocket?: QqBotSocketFactory;
   readonly onInteraction?: (event: QqBotInteraction, signal: AbortSignal, reply: QqBotInteractionReply) => Promise<0 | 1 | 2 | 3 | 4 | 5> | 0 | 1 | 2 | 3 | 4 | 5;
+  readonly onNotice?: (notice: QqBotNotice, signal: AbortSignal) => void | Promise<void>;
   readonly onReceiveError?: (error: unknown) => void;
 }
 
 /** Installs one explicitly configured QQ Bot account without numeric QQ permission aliases. */
 export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDependencies = {}) {
-  const account = Object.freeze({ ...config, allowedButtonSchemes: config.allowedButtonSchemes && Object.freeze([...config.allowedButtonSchemes]), proactive: config.proactive && Object.freeze([...config.proactive]), scopeOperations: config.scopeOperations && Object.freeze([...config.scopeOperations]) });
+  const account = Object.freeze({ ...config, allowedButtonSchemes: config.allowedButtonSchemes && Object.freeze([...config.allowedButtonSchemes]), proactive: config.proactive && Object.freeze([...config.proactive]), noticeGroups: config.noticeGroups && Object.freeze([...config.noticeGroups]), scopeOperations: config.scopeOperations && Object.freeze([...config.scopeOperations]) });
   validateConfig(account);
   const api = new QqBotApi(account, dependencies.request);
   const observed = new Map<string, ObservedMessage>();
   const sent = new Map<string, { conversation: QqBotConversation; expires: number; recall?: Promise<QqBotRecallResult> }>();
   const callbacks = new Map<string, { route: QqBotRoute; button: QqBotButton; expires: number; messageId: string }>();
   const interactions = new Set<string>();
+  const noticeIds = new Set<string>();
+  let revocationOverflow=false;
+  const blocked = new Map<string,"removed"|"rejected">();
+  const destination = (conversation:{transportKind?:string;id:string}) => JSON.stringify([conversation.transportKind,conversation.id]);
+  const blockedDestination = (conversation:QqBotConversation) => revocationOverflow || blocked.has(destination(conversation)) ||
+    "parentId" in conversation && !!conversation.parentId && blocked.has(JSON.stringify(["guild-parent",conversation.parentId]));
+  function applyNotice(notice:QqBotNotice){
+    const removed=["GROUP_DEL_ROBOT","FRIEND_DEL","GUILD_DELETE","CHANNEL_DELETE"].includes(notice.type);
+    const rejected=["GROUP_MSG_REJECT","C2C_MSG_REJECT"].includes(notice.type);
+    const resumed=["GROUP_MSG_RECEIVE","C2C_MSG_RECEIVE"].includes(notice.type);
+    const dest=notice.conversation?destination(notice.conversation):notice.type==="GUILD_DELETE"?JSON.stringify(["guild-parent",notice.guildId]):undefined;
+    if(dest&&(removed||rejected)){
+      blocked.set(dest,rejected?"rejected":"removed");
+      if(blocked.size>4096){revocationOverflow=true;blocked.clear();}
+      const affected=(conversation:{transportKind?:string;id:string;parentId?:string})=>notice.type==="GUILD_DELETE"?conversation.parentId===notice.guildId:destination(conversation)===dest;
+      for(const [key,value]of observed)if(affected(value.message.conversation))observed.delete(key);
+      for(const [key,value]of sent)if(affected(value.conversation))sent.delete(key);
+      for(const [key,value]of callbacks)if(affected(value.route.conversation))callbacks.delete(key);
+    }else if(dest&&resumed)blocked.delete(dest);
+  }
   const interactionKey = (route: QqBotRoute, buttonId: string, data: string) => JSON.stringify([messageRouteKey(route), buttonId, data]);
   let lifecycle: AbortSignal | undefined;
   let online = false;
@@ -41,6 +63,14 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     const active = lifecycle;
     const receive = receiver;
     if (!active || active.aborted || !receive) return;
+    const notice=parseQqBotNotice(type,body,account,outerEventId);
+    if(notice){
+      if(notice.eventId){if(noticeIds.has(notice.eventId))return;noticeIds.add(notice.eventId);if(noticeIds.size>4096)noticeIds.delete(noticeIds.values().next().value!);}
+      applyNotice(notice);
+      if(account.noticeGroups?.includes(noticeGroup(type)!)&&dependencies.onNotice)
+        void Promise.resolve().then(()=>{if(!active.aborted)return dependencies.onNotice!(notice,active);}).catch(error=>dependencies.onReceiveError?.(error));
+      return;
+    }
     if (type === "INTERACTION_CREATE" && account.interactions === true) {
       void dispatchInteraction(body, active, outerEventId).catch(() => undefined); return;
     }
@@ -226,6 +256,10 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       const known = observed.get(key(route, route.replyTo));
       if (!known || known.expires <= Date.now() || !account.proactive?.includes(known.message.conversation.transportKind)) return;
       const scope = Object.freeze({...known.message.scope}), conversation = Object.freeze({...known.message.conversation});
+      // A fresh explicit subscription can restore a removed destination, never override a recipient's reject event.
+      if(blocked.get(destination(conversation))==="removed")blocked.delete(destination(conversation));
+      if("parentId" in conversation&&conversation.parentId&&blocked.get(JSON.stringify(["guild-parent",conversation.parentId]))==="removed")blocked.delete(JSON.stringify(["guild-parent",conversation.parentId]));
+      if(blockedDestination(conversation))return;
       const proof = proactiveKey({scope,conversation}); if (!proof) return;
       return Object.freeze({scope,conversation,token:signTarget(proof)});
     },
@@ -233,7 +267,7 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     async readMemberFromTarget(target: QqBotProactiveTarget, memberId: string, signal: AbortSignal): Promise<QqBotScopeOperationResult> {
       const reject = (): QqBotScopeOperationResult => ({status:"rejected",failure:{stage:"authorization",reason:"scope"}});
       if (!lifecycle || lifecycle.aborted || signal.aborted || !online || !opaqueId(memberId)) return reject();
-      const bound=verifiedProactiveTarget(target);if(!bound)return reject();
+      const bound=verifiedProactiveTarget(target);if(!bound||blockedDestination(bound.conversation))return reject();
       if (!account.proactive?.includes(bound.conversation.transportKind)) return {status:"unsupported"};
       const type=bound.conversation.transportKind==="group"?"group.member":
         (bound.conversation.transportKind==="guild"||bound.conversation.transportKind==="dm")&&bound.conversation.parentId?"guild.member":undefined;
@@ -243,7 +277,7 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     async sendProactive(target: QqBotProactiveTarget, parts: readonly QqBotOutgoingPart[], signal: AbortSignal): Promise<QqBotProactiveReceipt> {
       const reject = (): QqBotProactiveReceipt => ({status:"rejected",failure:{stage:"authorization",reason:"permission"}});
       if (!lifecycle || lifecycle.aborted || signal.aborted || !online) return reject();
-      const bound=verifiedProactiveTarget(target);if(!bound)return reject();
+      const bound=verifiedProactiveTarget(target);if(!bound||blockedDestination(bound.conversation))return reject();
       if (!account.proactive?.includes(bound.conversation.transportKind)) return {status:"unsupported"};
       const content = makeReply(bound.conversation, parts, account.allowedButtonSchemes);
       if (!content) return {status:"unsupported"};

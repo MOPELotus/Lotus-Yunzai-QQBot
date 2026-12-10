@@ -54,3 +54,7 @@
 部分新 GET 列表文档将分页字段标作“请求体”但未给出具体 query 示例；本实现按标准 GET query 编码，不发送 fetch 不允许的 GET body。此处仅完成合同和模拟验证，未把参数位置歧义描述为已在真实应用确认。
 
 持久目标的成员复核复用当前 `group.member` / `guild.member` 只读合同，以已签名的会话定位资源，不从历史消息虚构新触发。范围签名和平台真实成员角色分别校验，绝不将通知目标 nonce 复用于管理写入；重启、目标篡改、跨域、未知角色及写入对象误传均由离线测试覆盖。
+
+事件通知按当前官网 `autogen/event/` 的群成员、入群申请、机器人加入/移除、好友与接收开关事件，以及频道服务器/子频道生命周期和 `server-inter/channel/role/guild_member.html` 合同实现。真实页面抓取时间与 SHA-256 已纳入 `contracts.json`。群成员事件使用 `GROUP_MEMBER_EVENT (1<<24)`，频道成员使用 `GUILD_MEMBERS (1<<1)`，其余按具体类别开启；不将成员事件自动用作被动回复触发。申请中的 `auto_approved.strategy_id` 表示已自动批准，不能重新当作待审；没有操作者字段的退群事件不猜测踢人。
+
+全体提及采用当前[频道消息格式](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/message/format.html) 明确的出站 `@everyone` 合同。[群消息模型](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_message_create.html) 的 `<@all>` 描述入站替换；未将这一描述推定为群出站合同。当前未接反应事件（没有对应既有宿主业务），消息删除事件的当前独立负载合同仍待核；不据仅有事件名称猜字段。

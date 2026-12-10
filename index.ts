@@ -5,3 +5,5 @@ export { parseQqBotConfig, decodeQqBotLegacyConfig, qqBotIntents,
 export type {QqBotMember,QqBotMemberListResult} from "./members.ts";
 
 export {scopeOperationNames,type QqBotScopeOperation,type QqBotScopeOperationResult,type QqBotScopeOperationName} from "./scope-operations.ts";
+
+export {noticeGroupNames,type QqBotNoticeGroup,type QqBotNotice,type QqBotNoticeType} from "./notices.ts";
