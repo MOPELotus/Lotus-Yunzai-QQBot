@@ -16,7 +16,7 @@ Lotus-Yunzai · QQBot 协议适配器。使用 Bun 与 TypeScript 接入 QQ 开�
 - 按钮格式支持当前官网列出的样式 0/1/3/4、回调按钮 `groupId` 及 `action.confirmation` 二次确认弹窗；弹窗正文最多 40 字且无 URL，确认/取消文字最多四字，按钮标签最多十字。分组由平台控制显示，业务权限和幂等仍由宿主处理。
 - 媒体上传仅接收宿主传入的字节，不读取任意路径或远程 URL。单条回复最多一个媒体；本地限制为 64MiB，超过 5MiB 使用准备、分片上传及完成接口；这些数值是本实现的限制。分片存储请求不携带 Bot 访问令牌。
 - 批量：`sendMany` 顺序发送多条普通消息，不冒充平台原生合并转发。先检查全部格式，每批最多 100 条、媒体合计 64MiB；频道批量间隔 250ms。群聊/单聊与普通发送共用每条触发消息的被动回复额度（群聊五次、单聊四次），超额明确返回部分完成及剩余数量。
-- 消息撤回：四种会话均接入 DELETE 接口，仅接受本实例缓存的成功发送回执；四种会话均限两分钟内；实际仍由官方权限及接口结果决定。结果未知时不自动重发。
+- 普通消息撤回：四种会话均接入 DELETE 接口，仅接受本实例缓存的成功发送回执；四种会话均限两分钟内；实际仍由官方权限及接口结果决定。结果未知时不自动重发。
 - 按钮回调：显式启用 `interactions` 后，将本实例已发送的自定义按钮事件交给 `onInteraction`，保留账号、会话和操作人标识；指定用户权限在本地核对，管理员与身份组权限交由宿主继续判断。不把按钮数据自动执行为命令，拒绝未知、跨会话和重复事件。回调处理限制两秒，宿主应遵守取消信号。处理器第三参数 `reply(parts)` 绑定本次真实交互上下文，仅在处理器执行期间可用；单聊/群聊使用官方 `event_id` 回复，返回后保留该函数也不能继续发送。
 - 频道和频道私信的音频、视频、文件，以及合并转发、平台未提供的消息格式未实现；返回 `unsupported`，不能当作发送成功。按钮跳转默认仅接受无凭据的 HTTP/HTTPS URL；管理员可通过 `allowedButtonSchemes` 显式允许其他客户端 scheme，适配器只透传且不打开链接，不构造或猜测小程序地址，禁止 `javascript`、`data`、`file` 等 scheme。
 
@@ -45,11 +45,11 @@ const response = await gateway.handleWebhook(request);
 // 退出：abortController.abort(); await running;
 ```
 
-配置字段：`instance`、`appId`、`appSecret` 为必填；`transport` 为 `ws`（默认）或 `webhook`；可选 `sandbox`、`groupAndPrivate`、`guild`（`public` / `private` / `off`）、`guildDirect`、`interactions`（默认关闭）、`allowedButtonSchemes` 和 `proactive`（均默认空数组），另可选 `members`（默认关闭）和 `scopeOperations`（默认空数组）。WebSocket 与 Webhook 应按官方平台为应用开放的接入方式选择；Webhook 的公网 HTTPS 地址、反向代理和实例路径由宿主管理。
+配置字段：`instance`、`appId`、`appSecret` 为必填；`transport` 为 `ws`（默认）或 `webhook`；可选 `sandbox`、`groupAndPrivate`、`guild`（`public` / `private` / `off`）、`guildDirect`、`interactions`（默认关闭）、`allowedButtonSchemes` 和 `proactive`（均默认空数组），另可选 `members`、`guildDiscovery`、`userInfo`、`moderationRecall`（均默认关闭）、`noticeGroups` 与 `scopeOperations`（均默认空数组）。WebSocket 与 Webhook 应按官方平台为应用开放的接入方式选择；Webhook 的公网 HTTPS 地址、反向代理和实例路径由宿主管理。
 
 Webhook 必须保留原始请求体，不能先解析再重新序列化。无签名的地址验证只接受有界的字母、数字、下划线及连字符 token；普通事件必须有有效签名。实际回调仍需官方平台验证。
 
-`createQqBotGateway` 可选依赖参数支持注入 `request`、`connectWebSocket`、`onReceiveError` 和 `onInteraction`，供离线验证与宿主诊断使用。诊断不应记录凭据或完整事件内容。
+`createQqBotGateway` 可选依赖参数支持注入 `request`、`connectWebSocket`、`onReceiveError`、`onInteraction`、`onNotice` 和内部状态专用 `onLifecycle`，供离线验证与宿主诊断使用。诊断不应记录凭据或完整事件内容。
 
 `sendMany` 返回 `{ status, receipts, completed, remaining }`。`receipts` 按顺序保留各条实际回执，`completed` 仅统计已确认成功；`remaining` 仅表示未尝试项，不含最终失败或结果未知的那一次尝试。`status` 为 `complete`、`partial`、`rejected`、`unsupported` 或 `unknown`；遇到非成功回执立即停止，不重发未知结果。宿主应分别展示已完成和未完成项，继续发送需要新的有效用户触发，不能在原触发额度耗尽后静默推送。
 
@@ -134,3 +134,7 @@ bun test
 持久目标还可通过 `readTargetScope` 读取固定白名单的群 Bot 状态/成员、频道 Bot 自身/成员/当前子频道资料及用户权限，通过 `listMembersFromTarget` 读取已有成员目录。两者校验真实目标签名、当前应用/会话及配置开关，重启后不需要伪造旧消息为新触发；成员目录仍保留完整/部分结果。原 `readMemberFromTarget` 保持兼容。
 
 这些目标只证明本机先前明确建立的会话能力，不证明操作者有管理权限。宿主仍须核对当前账号关联、成员权限及接收方同意；成员目录不是文字子频道的访问名单。目标只读入口不接受写操作，也不读取申请验证等私密策略来源；后者需使用有实际管理员确认且仍有效的 `readModerationPolicy`。
+
+`moderationRecall: true` 明确开启管理员策略撤回。宿主使用 `recallModeratedMessage(policy, observedRoute, {authority}, signal)`，策略须包含独立的 `recall` 动作；只处理本实例真实收到的当前消息，不能指定任意历史消息 ID。QQ群要求目标当前为普通成员，且原消息未超过两分钟；频道仅支持私域 Bot，公域模式直接返回不支持。配置者、机器人和目标的当前原生角色及完整会话范围都会复核，目标管理员和配置者受保护。
+
+这个入口与普通 `recall` 分离，后者仍只接受机器人自己的成功发送回执。管理员撤回不派生后台短授权；未知结果及重复调用只保留首次结果，不自动再次 DELETE。宿主还必须按实际消息 ID 持久记录策略处理结果，防止进程重启后将重投的同一事件再次处理。平台应用资格、Bot 管理员设置及真实删除结果尚未用账号验收。

@@ -234,6 +234,22 @@ export class QqBotApi {
     } catch { return "unknown"; }
   }
 
+  /** Moderation only: ordinary own-receipt recall remains a separate capability. */
+  async recallIncoming(conversation:QqBotConversation,messageId:string,signal:AbortSignal):Promise<QqBotScopeOperationResult>{
+    if(!opaqueId(messageId)||!["group","guild"].includes(conversation.transportKind))return {status:"unsupported"};
+    if(signal.aborted)return {status:"rejected",failure:{stage:"authorization",reason:"cancelled"}};
+    const path=conversation.transportKind==="group"?"/v2/groups/"+encodeURIComponent(conversation.id)+"/messages/"+encodeURIComponent(messageId):"/channels/"+encodeURIComponent(conversation.id)+"/messages/"+encodeURIComponent(messageId)+"?hidetip=false";
+    try{
+      const r=await this.#open(path,"DELETE",signal),b=object(r.body),raw=b?.err_code??b?.code,code=raw===undefined?undefined:Number(raw);
+      if(signal.aborted)return {status:"unknown",failure:{stage:"operation",reason:"cancelled"}};
+      if(code!==undefined&&!Number.isSafeInteger(code))return {status:"unknown",failure:{stage:"operation",reason:"protocol",httpStatus:r.status}};
+      const reason=code===40064004?"expired":code===40064009||code===40064010?"already-recalled":r.status===429?"rate-limit":r.status===401||r.status===403||code===40062003?"permission":r.status===408||r.status>=500?"server":"provider-rejected";
+      if(r.status===408||r.status>=500)return {status:"unknown",failure:{stage:"operation",reason,httpStatus:r.status,...(code!==undefined&&{code})}};
+      if(r.status!==200||code!==undefined&&code!==0)return {status:r.status>=200&&r.status<300&&r.status!==200?"unknown":"rejected",failure:{stage:"operation",reason,httpStatus:r.status,...(code!==undefined&&{code})}};
+      return {status:"ok",data:null};
+    }catch(error){return {status:error instanceof QqBotApiError&&error.kind==="authentication"?"rejected":"unknown",failure:{stage:error instanceof QqBotApiError&&error.kind==="authentication"?"authentication":"operation",reason:signal.aborted?"cancelled":error instanceof QqBotApiError&&error.kind==="authentication"?"authentication":"network"}};}
+  }
+
   async recall(conversation: QqBotConversation, messageId: string, signal: AbortSignal): Promise<QqBotRecallResult> {
     if (!opaqueId(messageId)) return "unsupported";
     try {

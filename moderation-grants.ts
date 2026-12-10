@@ -2,7 +2,7 @@ import {createHmac,randomBytes,timingSafeEqual} from "node:crypto";
 import {object,opaqueId} from "./protocol-values.ts";
 import type {QqBotConfig,QqBotConversation,QqBotMessage,QqBotScope} from "./protocol.ts";
 import type {QqBotScopeOperation,QqBotScopeOperationResult} from "./scope-operations.ts";
-export type QqBotModerationAction={readonly type:"mute";readonly seconds:number}|{readonly type:"remove"}|{readonly type:"unmute"}|{readonly type:"decline-join"};
+export type QqBotModerationAction={readonly type:"mute";readonly seconds:number}|{readonly type:"remove"}|{readonly type:"unmute"}|{readonly type:"decline-join"}|{readonly type:"recall"};
 type Conversation=Extract<QqBotConversation,{transportKind:"group"|"guild"}>;
 export interface QqBotModerationPolicyOptions{readonly actions:readonly QqBotModerationAction[];readonly authority:string;readonly expiresAt:number}
 export interface QqBotModerationPolicy extends QqBotModerationPolicyOptions{
@@ -23,7 +23,7 @@ const nonce=(value:unknown)=>typeof value==="string"&&/^[A-Za-z0-9_-]{22}$/u.tes
 const token=(value:unknown)=>typeof value==="string"&&/^[A-Za-z0-9_-]{43}$/u.test(value);
 const actionKey=(action:QqBotModerationAction)=>JSON.stringify([action.type,action.type==="mute"?action.seconds:null]);
 function validAction(value:unknown):value is QqBotModerationAction{
- const a=object(value);return !!a&&(["remove","unmute","decline-join"].includes(String(a.type))&&exact(a,["type"])||a.type==="mute"&&exact(a,["type","seconds"])&&integer(a.seconds)&&a.seconds>=1&&a.seconds<=30*86400);
+ const a=object(value);return !!a&&(["remove","unmute","decline-join","recall"].includes(String(a.type))&&exact(a,["type"])||a.type==="mute"&&exact(a,["type","seconds"])&&integer(a.seconds)&&a.seconds>=1&&a.seconds<=30*86400);
 }
 const denied=(reason="permission"):QqBotScopeOperationResult=>({status:"rejected",failure:{stage:"authorization",reason}});
 const unknown=():QqBotScopeOperationResult=>({status:"unknown",failure:{stage:"operation",reason:"invalid-response"}});
@@ -39,6 +39,7 @@ export function createQqBotModerationGrants(config:QqBotConfig,operation:(conver
   if(guild?config.guild===undefined||config.guild==="off":config.groupAndPrivate===false)return false;
   const names=guild?["guild.self","guild.member"]:["group.bot-state","group.member"];
   for(const a of p.actions){
+   if(a.type==="recall"){if(!config.moderationRecall||guild&&config.guild!=="private")return false;continue;}
    if(guild&&a.type==="decline-join")return false;
    names.push(guild?a.type==="mute"||a.type==="unmute"?"guild.mute-member":"guild.remove-member":a.type==="mute"||a.type==="unmute"?"group.mute-members":a.type==="decline-join"?"group.approve-join":"group.remove-members");
    if(!guild&&a.type==="unmute")names.push("group.mute-status");
@@ -50,14 +51,14 @@ export function createQqBotModerationGrants(config:QqBotConfig,operation:(conver
   const value=object(p),s=object(value?.scope),c=object(value?.conversation);if(!value||!s||!c||!exact(value,["scope","conversation","issuer","authority","actions","issuedAt","expiresAt","nonce","token"])||
    !exact(s,["adapter","platform","instance","account"])||s.adapter!=="qqbot"||s.platform!=="qq"||s.instance!==config.instance||s.account!==config.appId||
    !exact(c,["kind","transportKind","id","parentId"])||!opaqueId(c.id)||!(c.transportKind==="group"&&c.kind==="group"&&c.parentId===undefined||c.transportKind==="guild"&&c.kind==="channel"&&opaqueId(c.parentId))||
-   !opaqueId(p.issuer)||!authority(p.authority)||!Array.isArray(p.actions)||!p.actions.length||p.actions.length>4||!p.actions.every(validAction)||new Set(p.actions.map(a=>a.type)).size!==p.actions.length||
+   !opaqueId(p.issuer)||!authority(p.authority)||!Array.isArray(p.actions)||!p.actions.length||p.actions.length>5||!p.actions.every(validAction)||new Set(p.actions.map(a=>a.type)).size!==p.actions.length||
    !integer(p.issuedAt)||!integer(p.expiresAt)||p.expiresAt<=Date.now()||p.issuedAt>Date.now()||p.expiresAt<=p.issuedAt||p.expiresAt-p.issuedAt>maxPolicy||!nonce(p.nonce)||!token(p.token))return false;
   return enabled(p)&&same(policyMac(p),p.token);
  }
  function validOptions(o:QqBotModerationActionOptions,p:QqBotModerationPolicy){
   const row=object(o);return row&&exact(row,["subject","deadline","requestKey","action","authority","requestId"])&&opaqueId(o.subject)&&o.subject!==p.issuer&&
    integer(o.deadline)&&o.deadline>=p.issuedAt&&o.deadline<=Date.now()&&o.deadline<=p.expiresAt&&typeof o.requestKey==="string"&&o.requestKey.length>=1&&o.requestKey.length<=256&&!/\p{Cc}/u.test(o.requestKey)&&
-   authority(o.authority)&&o.authority===p.authority&&validAction(o.action)&&(o.action.type==="decline-join"?!!opaqueId(o.requestId):o.requestId===undefined)&&p.actions.some(a=>actionKey(a)===actionKey(o.action));
+   authority(o.authority)&&o.authority===p.authority&&validAction(o.action)&&o.action.type!=="recall"&&(o.action.type==="decline-join"?!!opaqueId(o.requestId):o.requestId===undefined)&&p.actions.some(a=>actionKey(a)===actionKey(o.action));
  }
  async function permission(p:QqBotModerationPolicy,subject:string|undefined,signal:AbortSignal,action?:QqBotModerationAction,requestId?:string):Promise<QqBotScopeOperationResult|undefined>{
   const c=p.conversation;if(signal.aborted||!available(c))return denied("cancelled-or-revoked");
@@ -97,6 +98,13 @@ export function createQqBotModerationGrants(config:QqBotConfig,operation:(conver
  // Bounded process-local guard supplements the host's required persistent request journal.
  const attempted=new Set<string>();let overflow=false;
  return {
+  async authorizeRecall(input:QqBotModerationPolicy,message:QqBotMessage,options:{readonly authority:string},signal:AbortSignal):Promise<QqBotScopeOperationResult|undefined>{
+   const p=structuredClone(input),o=object(options);if(!validPolicy(p)||!o||!exact(o,["authority"])||options.authority!==p.authority||!p.actions.some(a=>a.type==="recall"))return denied();
+   const s=message.scope,c=message.conversation;
+   if(s.adapter!==p.scope.adapter||s.platform!==p.scope.platform||s.instance!==p.scope.instance||s.account!==p.scope.account||c.kind!==p.conversation.kind||c.transportKind!==p.conversation.transportKind||
+      c.id!==p.conversation.id||("parentId"in c?c.parentId:undefined)!==("parentId"in p.conversation?p.conversation.parentId:undefined))return denied("scope");
+   return permission(p,message.actor,signal,{type:"recall"});
+  },
   async read(input:QqBotModerationPolicy,options:QqBotModerationReadOptions,signal:AbortSignal):Promise<QqBotScopeOperationResult>{
    const p=structuredClone(input),o=object(options);if(!validPolicy(p)||!o||options.authority!==p.authority||p.conversation.transportKind!=="group")return denied();
    if(options.type==="group.mute-status"){
@@ -109,7 +117,7 @@ export function createQqBotModerationGrants(config:QqBotConfig,operation:(conver
   },
   async issue(message:QqBotMessage,options:QqBotModerationPolicyOptions,signal:AbortSignal):Promise<QqBotModerationPolicy|undefined>{
    const now=Date.now(),o=object(options);if(!o||!exact(o,["actions","authority","expiresAt"])||!authority(options.authority)||!integer(options.expiresAt)||options.expiresAt<=now||options.expiresAt>now+maxPolicy||
-    !Array.isArray(options.actions)||!options.actions.length||options.actions.length>4||!options.actions.every(validAction)||new Set(options.actions.map(a=>a.type)).size!==options.actions.length||!["group","guild"].includes(message.conversation.transportKind))return;
+    !Array.isArray(options.actions)||!options.actions.length||options.actions.length>5||!options.actions.every(validAction)||new Set(options.actions.map(a=>a.type)).size!==options.actions.length||!["group","guild"].includes(message.conversation.transportKind))return;
    const p:QqBotModerationPolicy={scope:{...message.scope},conversation:{...message.conversation}as Conversation,issuer:message.actor,...structuredClone(options),issuedAt:now,nonce:randomBytes(16).toString("base64url"),token:""};
    const signed={...p,token:policyMac(p)};if(!validPolicy(signed)||await permission(signed,undefined,signal)||!validPolicy(signed)||signal.aborted)return;return structuredClone(signed);
   },
@@ -133,7 +141,8 @@ export function createQqBotModerationGrants(config:QqBotConfig,operation:(conver
     op={type:"group.approve-join",memberId:g.subject,action:"decline",requestId:g.requestId};
    }else if(g.action.type==="unmute")op=c.transportKind==="group"?{type:"group.mute-members",members:[{op:"del",memberId:g.subject}]}:{type:"guild.mute-member",memberId:g.subject,seconds:0};
    else if(g.action.type==="remove")op=c.transportKind==="group"?{type:"group.remove-members",members:[g.subject]}:{type:"guild.remove-member",memberId:g.subject};
-   else op=c.transportKind==="group"?{type:"group.mute-members",members:[{op:"add",memberId:g.subject,expiresAt:new Date(Date.now()+g.action.seconds*1000).toISOString()}]}:{type:"guild.mute-member",memberId:g.subject,seconds:g.action.seconds};
+   else if(g.action.type==="mute")op=c.transportKind==="group"?{type:"group.mute-members",members:[{op:"add",memberId:g.subject,expiresAt:new Date(Date.now()+g.action.seconds*1000).toISOString()}]}:{type:"guild.mute-member",memberId:g.subject,seconds:g.action.seconds};
+   else return denied("fresh-message-required");
    return operation(c,op,signal);
   }
  };

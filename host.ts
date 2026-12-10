@@ -15,6 +15,7 @@ import { createQqBotWebhook } from "./webhook.ts";
 interface ObservedMessage {
   readonly message: QqBotMessage;
   readonly expires: number;
+  readonly receivedAt:number;
   sequence: number;
 }
 
@@ -39,6 +40,7 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
   const sent = new Map<string, { conversation: QqBotConversation; expires: number; recall?: Promise<QqBotRecallResult> }>();
   const callbacks = new Map<string, { route: QqBotRoute; button: QqBotButton; expires: number; messageId: string }>();
   const interactions = new Set<string>();
+  const moderatedRecalls=new Map<string,Promise<QqBotScopeOperationResult>>();
   const noticeIds = new Set<string>();
   let revocationOverflow=false;
   const blocked = new Map<string,"removed"|"rejected">();
@@ -88,7 +90,7 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
     if (expires <= now) return;
     const id = key(message, message.messageId);
     if (observed.has(id)) return;
-    observed.set(id, { message, expires, sequence: 0 });
+    observed.set(id, { message, expires, receivedAt:now, sequence: 0 });
     if (observed.size > 4096) observed.delete(observed.keys().next().value!);
     void Promise.resolve().then(async () => {
       if (!active.aborted) await receive(message);
@@ -260,6 +262,19 @@ export function createQqBotGateway(config: QqBotConfig, dependencies: QqBotDepen
       if (!membership) return empty("unsupported");
       const result=await api.members(membership,AbortSignal.any([lifecycle,signal]));
       return {...result,scope,conversation};
+    },
+    async recallModeratedMessage(policy:QqBotModerationPolicy,route:QqBotRoute,options:{readonly authority:string},signal:AbortSignal):Promise<QqBotScopeOperationResult>{
+      const reject=(reason="scope"):QqBotScopeOperationResult=>({status:"rejected",failure:{stage:"authorization",reason}});
+      if(!account.moderationRecall)return {status:"unsupported"};
+      if(!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo)return reject();
+      const known=observed.get(key(route,route.replyTo));if(!known||known.expires<=Date.now())return reject();
+      const c=known.message.conversation;if(c.transportKind!=="group"&&c.transportKind!=="guild"||c.transportKind==="guild"&&account.guild!=="private")return {status:"unsupported"};
+      const expires=Math.min(known.receivedAt,Date.parse(known.message.providerTimestamp))+120_000;if(expires<=Date.now())return reject("expired");
+      const active=AbortSignal.any([lifecycle,signal]),failure=await moderation.authorizeRecall(policy,known.message,options,active);if(failure)return failure;
+      if(active.aborted||!online||blockedDestination(c)||expires<=Date.now())return reject("cancelled-or-expired");
+      const id=key(known.message,known.message.messageId),existing=moderatedRecalls.get(id);if(existing)return existing;
+      if(moderatedRecalls.size>=4096)return reject("journal-limit");
+      const pending=api.recallIncoming(c,known.message.messageId,active);moderatedRecalls.set(id,pending);return pending;
     },
     async issueModerationPolicy(route:QqBotRoute,options:QqBotModerationPolicyOptions,signal:AbortSignal):Promise<QqBotModerationPolicy|undefined>{
       if(!lifecycle||lifecycle.aborted||signal.aborted||!online||!route.replyTo)return;

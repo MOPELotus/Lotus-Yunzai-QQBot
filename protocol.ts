@@ -13,6 +13,7 @@ export interface QqBotConfig {
   readonly members?: boolean;
   readonly guildDiscovery?:boolean;
   readonly userInfo?:boolean;
+  readonly moderationRecall?:boolean;
   readonly noticeGroups?: readonly QqBotNoticeGroup[];
   readonly scopeOperations?: readonly QqBotScopeOperationName[];
   readonly allowedButtonSchemes?: readonly string[];
@@ -142,7 +143,7 @@ export function validateConfig(config: QqBotConfig): void {
       typeof config.appId !== "string" || !/^\d{1,32}$/u.test(config.appId) ||
       !opaqueId(config.appSecret) || config.appSecret.length > 256 ||
       (config.transport !== undefined && config.transport !== "ws" && config.transport !== "webhook") ||
-      [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions, config.members, config.guildDiscovery, config.userInfo].some(value => value !== undefined && typeof value !== "boolean") ||
+      [config.sandbox, config.groupAndPrivate, config.guildDirect, config.interactions, config.members, config.guildDiscovery, config.userInfo, config.moderationRecall].some(value => value !== undefined && typeof value !== "boolean") ||
       (config.noticeGroups !== undefined && (!Array.isArray(config.noticeGroups) || config.noticeGroups.length > noticeGroupNames.length ||
         !config.noticeGroups.every(name => noticeGroupNames.includes(name)) || new Set(config.noticeGroups).size !== config.noticeGroups.length)) ||
       (config.scopeOperations !== undefined && (!Array.isArray(config.scopeOperations) || config.scopeOperations.length > scopeOperationNames.length ||
@@ -277,7 +278,7 @@ export function parseQqBotConfig(value: unknown): QqBotConfig {
   const input = object(value);
   const config = {
     instance: input?.instance, transport: input?.transport, appId: input?.appId, appSecret: input?.appSecret,
-    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, members: input?.members, guildDiscovery: input?.guildDiscovery, userInfo: input?.userInfo, noticeGroups: input?.noticeGroups, scopeOperations: input?.scopeOperations, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
+    sandbox: input?.sandbox, groupAndPrivate: input?.groupAndPrivate, interactions: input?.interactions, members: input?.members, guildDiscovery: input?.guildDiscovery, userInfo: input?.userInfo, moderationRecall: input?.moderationRecall, noticeGroups: input?.noticeGroups, scopeOperations: input?.scopeOperations, allowedButtonSchemes: input?.allowedButtonSchemes, proactive: input?.proactive,
     guild: input?.guild, guildDirect: input?.guildDirect,
   } as QqBotConfig;
   validateConfig(config);

@@ -462,6 +462,21 @@
       "fetchedAt": "2026-12-10T14:02:40.517316+00:00",
       "updatedAt": "11/16/2026, 8:20:41 PM",
       "sha256": "5d0fbf90e459ab94062575424eaa4d0ff59c457399fb1395a0411e9248d9da81"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages_message_id.delete.html",
+      "fetchedAt": "2026-12-10T14:39:04.067912+00:00",
+      "sha256": "cec0e51cfa9029bb3a9a83a5b73f0683abcf6babd9488400e8851a056fd9f378"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_messages_message_id.delete.html",
+      "fetchedAt": "2026-12-10T14:39:04.201329+00:00",
+      "sha256": "695a66bb0f0ac8c5e3eaddf7035674b9b32e7790516db32eac5929f0a933f573"
+    },
+    {
+      "url": "https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/message/recall.html",
+      "fetchedAt": "2026-12-10T14:39:04.304170+00:00",
+      "sha256": "8db46bd55b4c7696d6a7fb9a73036010902bdba66a18d6a1c24e11805108aeb5"
     }
   ],
   "notes": [

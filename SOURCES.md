@@ -74,3 +74,5 @@
 白名单解除复用 `GET /restrict_chat_setting` 的真实成员限制项及 `POST` 的 `op: del`；黑名单申请拒绝复用当前 `join_request_list` 和 `approval_join_request/{member_openid}` 的真实申请 ID。列表合同没有处理状态字段，代码只证明当前列表精确匹配，并排除已自动批准标记；不以推测补出“待审”状态。Bot/成员/限制/申请 GET 的具体当前页面均规定 30 QPM，新增按 API 类别的本机保守限流；源码和合同哈希沿用机器清单中的真实页面。此处没有新增全群限制写入或跨频道入群审批能力。
 
 `readTargetScope` 和 `listMembersFromTarget` 仅为上述已采用 GET 合同增加严格签名的持久会话定位，不增加官方端点、消息触发或跨域身份推断。子频道权限结果仍由真实提供方位集证明；普通 QQ 群也只可读取已明确登记目标的群目录，没有据此虚构全部已加入群枚举。离线测试覆盖重启、目标篡改、配置关闭、跨域、取消、写入误传以及分页拒绝后保留真实成员前缀。
+
+管理员撤回采用当前官方 [群消息撤回](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_messages_message_id.delete.html)（2026-11-27 更新）明确的 Bot 管理员可撤普通成员、两分钟及真实事件 `d.id` 合同，及[子频道撤回](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/channel/message/recall.html)（2026-07-21 更新）明确的私域 Bot/管理员范围。当前资源 SHA-256 与时间见 `contracts.json`。这一证据只证明接口合同，未把配置中的 private 当作平台实际授予了权限；公域频道不适用。接线单独验证已观察消息、原生角色及策略签名，保留普通自己回执撤回边界，未知 DELETE 结果不重放。
