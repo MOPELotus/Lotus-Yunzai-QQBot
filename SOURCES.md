@@ -79,3 +79,8 @@
 
 
 TRSS QQBot 常用消息策略对照固定于 [8aafca2d1db32d97271503b0c1d3265d99312f2e](https://github.com/TimeRainStarSky/Yunzai-QQBot-Plugin/tree/8aafca2d1db32d97271503b0c1d3265d99312f2e)。本次独立实现自动 Markdown 配置、节点展开、频道媒体公共链接回退、已缓存按钮回调进入普通消息入口及频道成员创建私信；复用宿主注入的发布与转换设施，没有复制 TRSS 源码、引入其 SDK 或分发第三方工具。该参考仓本轮未发现 LICENSE 文件或 package.json 许可声明，不据此推定可自由复制。部分行为刻意保留本仓边界：默认普通消息、自动回调显式启用且不信任未知按钮、raw 仅接受本仓类型封装、结果未知不自动重放、平台权限不由配置替代。音频/图片/二维码转换仅验证注入调用与返回合同，未在子仓进行真实图形或账号验收。
+
+
+## 2026-12-20
+
+本改动参考 tencent-connect/qqbot-nodejs（固定来源 SHA 5763781b09a1b85fd688d6e7cb9ec5d6fcaadae5，前一版本为 a5a8d1aa05fd26c9f05ce8cb4109a80e016ef39a）中 src/protocol/api/token.ts 的默认地址变更，将默认 token 域名由 bots.qq.com 调整为 api.bot.qq.com 并保持路径 /app/getAppAccessToken 不变。当前项目 REST 业务 API 已使用 api.bot.qq.com，此处仅同步默认 token URL 到同域名，保留原有的新旧网关校验、沙箱规则以及缓存刷新逻辑；属于独立实现，仅采纳该默认地址变更，未复制官方 SDK 整体实现，亦未进行真实账号登录或部署。

@@ -31,7 +31,10 @@ test("simulates REST authentication, gateway dispatch, scoped reply and shutdown
     expect(["bots.qq.com", "api.sgroup.qq.com", "api.bot.qq.com"]).toContain(url.hostname);
     requests.push({ path: url.pathname, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       authorization: new Headers(init?.headers).get("authorization") });
-    if (url.pathname === "/app/getAppAccessToken") return json({ access_token: "offline-token", expires_in: 7200 });
+    if (url.pathname === "/app/getAppAccessToken") {
+      expect(url.origin).toBe("https://api.bot.qq.com");
+      return json({ access_token: "offline-token", expires_in: 7200 });
+    }
     if (url.pathname === "/gateway") return json({ url: socket.url });
     if (url.pathname === "/v2/groups/group-opaque/messages") return json({ id: "reply-opaque" });
     throw new Error("unexpected offline request");

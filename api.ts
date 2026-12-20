@@ -8,7 +8,7 @@ import { markdown, keyboard, linkCard, type WireLinkCard, type WireMarkdown, typ
 import { parseQqBotActorProfile,type QqBotReadActorProfileResult, parseQqBotMessage, type QqBotReadMessageResult, opaqueId, object, pathFor, type QqBotConfig, type QqBotConversation,
   type QqBotOutgoingPart, type QqBotReceipt, type QqBotProactiveReceipt, type QqBotDeliveryFailure, type QqBotRecallResult } from "./protocol.ts";
 
-const tokenUrl = "https://bots.qq.com/app/getAppAccessToken";
+const tokenUrl = "https://api.bot.qq.com/app/getAppAccessToken";
 const production = "api.bot.qq.com";
 const legacyProduction = "api.sgroup.qq.com";
 const sandbox = "sandbox.api.sgroup.qq.com";
