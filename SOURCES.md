@@ -84,3 +84,5 @@ TRSS QQBot 常用消息策略对照固定于 [8aafca2d1db32d97271503b0c1d3265d99
 ## 2026-12-20
 
 本改动参考 tencent-connect/qqbot-nodejs（固定来源 SHA 5763781b09a1b85fd688d6e7cb9ec5d6fcaadae5，前一版本为 a5a8d1aa05fd26c9f05ce8cb4109a80e016ef39a）中 src/protocol/api/token.ts 的默认地址变更，将默认 token 域名由 bots.qq.com 调整为 api.bot.qq.com 并保持路径 /app/getAppAccessToken 不变。当前项目 REST 业务 API 已使用 api.bot.qq.com，此处仅同步默认 token URL 到同域名，保留原有的新旧网关校验、沙箱规则以及缓存刷新逻辑；属于独立实现，仅采纳该默认地址变更，未复制官方 SDK 整体实现，亦未进行真实账号登录或部署。
+
+仅参考 LuckyLilliaDev/LuckyLilliaBot（`96d628c2f5eb058971438793df9f8f22617ebcf7`）中 `decode.ts` 的消息格式与相关测试，以 TypeScript 独立实现 QQ 官方入站消息中平台渲染的转发正文与 `msg_elements` 附件标记解析（`message_type` 为 `102` 或 `103`），未复制源代码，未将参考仓库的许可证用于本仓库。

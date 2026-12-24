@@ -1,3 +1,4 @@
+import { renderedAttachments } from "./rendered-attachments.ts";
 import {noticeGroupNames,type QqBotNoticeGroup} from "./notices.ts";
 import {opaqueId,object} from "./protocol-values.ts";
 import {scopeOperationNames,type QqBotScopeOperationName} from "./scope-operations.ts";
@@ -245,6 +246,9 @@ function inboundParts(body: Readonly<Record<string, unknown>>, kind: QqBotConver
     const category = mime.startsWith("image/") ? "image" : mime.startsWith("audio/") || mime === "voice" ? "audio"
       : mime.startsWith("video/") ? "video" : "file";
     parts.push({ type: category, id: url.href, name: opaqueId(attachment?.filename) });
+  }
+  for (const part of renderedAttachments(body)) {
+    if (!parts.some(existing => existing.type === part.type && "id" in existing && existing.id === part.id)) parts.push(part);
   }
   return parts;
 }
